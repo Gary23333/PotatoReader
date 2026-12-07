@@ -1,0 +1,276 @@
+-- 西红柿内容源适配器：只有本文件了解西红柿原始字段和插件方法。
+local Models = require("unified.models")
+
+local FanqieSource = {}
+FanqieSource.__index = FanqieSource
+
+function FanqieSource.new(resolver)
+    assert(type(resolver) == "function")
+    return setmetatable({
+        id = "fanqie",
+        name = "西红柿",
+        resolver = resolver,
+    }, FanqieSource)
+end
+
+--- 同 main.lua 的判定：不能只看 name，FileManager 会把插件改名为
+--- "filemanagerfanqie"，按能力判断才稳。
+function FanqieSource:getPlugin()
+    local ok, plugin = pcall(self.resolver)
+    if not ok or type(plugin) ~= "table" then return nil end
+    if type(plugin.showBookshelf) == "function" or type(plugin.get_shelf) == "function" then
+        return plugin
+    end
+    if plugin.name == "fanqie" or plugin.name == "filemanagerfanqie" then return plugin end
+    return nil
+end
+
+function FanqieSource:isAvailable()
+    return self:getPlugin() ~= nil
+end
+
+function FanqieSource:getCachedShelf()
+    local plugin = self:getPlugin()
+    if not plugin or type(plugin.getCachedShelf) ~= "function" then return nil end
+    return plugin:getCachedShelf()
+end
+
+-- 在 Async 子进程中调用；不要在此操作 UI。
+function FanqieSource:fetchShelf(force_refresh)
+    local plugin = self:getPlugin()
+    if not plugin or type(plugin.get_shelf) ~= "function" then error("fanqie_unavailable", 0) end
+    return plugin:get_shelf(force_refresh == true)
+end
+
+function FanqieSource:saveShelfSnapshot(raw_books)
+    local plugin = self:getPlugin()
+    if plugin and type(plugin.saveShelfSnapshot) == "function" then
+        return plugin:saveShelfSnapshot(raw_books)
+    end
+    return false
+end
+
+function FanqieSource:normalizeBook(raw)
+    return Models.book(self, raw)
+end
+
+function FanqieSource:openBook(book)
+    local plugin = self:getPlugin()
+    if not plugin or type(plugin.openBook) ~= "function" then return nil, "fanqie_unavailable" end
+    local ok, err = pcall(function() plugin:openBook(book.raw) end)
+    if not ok then return nil, tostring(err) end
+    return true
+end
+
+function FanqieSource:showChapters(book)
+    local plugin = self:getPlugin()
+    if not plugin or type(plugin.showChapterListing) ~= "function" then return nil, "fanqie_unavailable" end
+    local ok, err = pcall(function() plugin:showChapterListing(book.raw) end)
+    if not ok then return nil, tostring(err) end
+    return true
+end
+
+function FanqieSource:cacheBook(book, count)
+    local plugin = self:getPlugin()
+    if not plugin or type(plugin._startBookDownload) ~= "function" then return nil, "fanqie_unavailable" end
+    local ok, err = pcall(function()
+        plugin:_startBookDownload(book.raw, { shelf_mode = true, cache_count = count })
+    end)
+    if not ok then return nil, tostring(err) end
+    return true
+end
+
+function FanqieSource:showStore()
+    local plugin = self:getPlugin()
+    if not plugin or type(plugin.showStore) ~= "function" then return nil, "fanqie_unavailable" end
+    local ok, err = pcall(function() plugin:showStore() end)
+    if not ok then return nil, tostring(err) end
+    return true
+end
+
+function FanqieSource:fetchStore(tab, options)
+    local plugin = self:getPlugin()
+    if not plugin or not plugin.client then error("内容源暂不可用", 0) end
+    local Store = require("fanqie.store")
+    options = options or {}
+    local client, result, err = plugin.client
+    if tab == "search" then
+        result, err = Store.search(client, options.query, { offset = options.offset or 0 })
+    elseif tab == "rank" then
+        result, err = Store.rank_top(client)
+    elseif tab == "category" then
+        result, err = Store.library(client, {
+            category_id = options.category.id, gender = options.category.gender,
+            page_index = options.offset or 0, page_count = 18,
+        })
+    else
+        result, err = Store.rank_recommend(client, { offset = options.offset or 0, limit = 18 })
+    end
+    if not result then error(Store.describe_error(err), 0) end
+    local books = {}
+    for _, raw in ipairs(result.books or {}) do
+        local book = self:normalizeBook(raw)
+        if book then
+            book.category = type(raw.category) == "string" and raw.category or ""
+            book.rank = raw.rank_pos
+            books[#books + 1] = book
+        end
+    end
+    local offset = options.offset or 0
+    local next_offset
+    if tab == "search" and result.has_more then
+        next_offset = result.next_offset
+    elseif tab == "category" and result.has_more then
+        next_offset = offset + 1
+    elseif tab == "featured" and #books > 0 and result.total > offset + #books then
+        next_offset = offset + #books
+    end
+    return { books = books, next_offset = next_offset }
+end
+
+function FanqieSource:fetchCategories(audience)
+    local plugin = self:getPlugin()
+    if not plugin or not plugin.client then error("内容源暂不可用", 0) end
+    local Store = require("fanqie.store")
+    local gender = Store.GENDER[audience] or Store.GENDER.male
+    local result, err = Store.categories(plugin.client, gender)
+    if not result then error(Store.describe_error(err), 0) end
+    local categories = {}
+    for _, category in ipairs(result) do
+        if category.category_id and category.name ~= "" then
+            categories[#categories + 1] = { id = category.category_id, name = category.name, gender = gender }
+        end
+    end
+    return categories
+end
+
+function FanqieSource:fetchChapters(book)
+    local plugin = self:getPlugin()
+    if not plugin or not plugin.get_chapters then error("内容源暂不可用", 0) end
+    local chapters, err = plugin:get_chapters(book.book_id)
+    if not chapters then error(tostring(err or "无法获取目录"), 0) end
+    local Content = require("fanqie.content")
+    local cached = Content.load_cache_index(plugin.settings, book.book_id) or {}
+    local entries = {}
+    for index, raw in ipairs(chapters) do
+        local chapter = Models.chapter(book.source, raw, index)
+        if chapter then
+            chapter.cached = cached[chapter.chapter_id] ~= nil
+            entries[#entries + 1] = chapter
+        end
+    end
+    return { entries = entries, chapters = chapters }
+end
+
+function FanqieSource:openChapter(book, chapters, index)
+    local plugin = self:getPlugin()
+    if not plugin or not plugin.openChapter then return nil, "内容源暂不可用" end
+    local ok, err = pcall(plugin.openChapter, plugin, book.raw, chapters, index)
+    if not ok then return nil, tostring(err) end
+    return true
+end
+
+function FanqieSource:addToShelf(book, done)
+    local plugin = self:getPlugin()
+    if plugin and plugin.toggleStoreShelf then return plugin:toggleStoreShelf(book.raw, true, done) end
+end
+
+function FanqieSource:accountReady()
+    local plugin = self:getPlugin()
+    return plugin and plugin.settings and plugin.settings:is_cookie_configured() or false
+end
+
+function FanqieSource:login()
+    local plugin = self:getPlugin()
+    if not plugin or not plugin.client then return end
+    local QRLogin = require("fanqie.qrlogin")
+    QRLogin:new(plugin.client, plugin.settings, plugin):start()
+end
+
+function FanqieSource:downloadJobs()
+    local state = require("fanqie.state")
+    return state.getDownloadTask(), state.getDownloadHistory()
+end
+
+function FanqieSource:getReadingSession()
+    local plugin = self:getPlugin()
+    if not plugin or not plugin.isCurrentDocFanqie or not plugin:isCurrentDocFanqie() then return nil end
+    local path = plugin.ui.document.file
+    local state = require("fanqie.state")
+    local book_id = state.book_id_from_path(path)
+    local raw = plugin:getCurrentBook()
+    if not raw or tostring(raw.book_id) ~= tostring(book_id) then
+        raw = book_id and { book_id = book_id } or nil
+    end
+    local book = raw and self:normalizeBook(raw)
+    if not book then return nil end
+    if not raw.title and not raw.book_name then
+        for _, cached in ipairs(self:getCachedShelf() or {}) do
+            if tostring(cached.book_id or cached.id) == book.book_id then book = self:normalizeBook(cached); break end
+        end
+    end
+    local chapter_id = path:match("/chapter_([^/]+)%.html$")
+    book.current_chapter_id = chapter_id or book.current_chapter_id
+    local current = 0
+    if state.current_book and tostring(state.current_book.book_id) == book.book_id then
+        local chapters = state.current_chapters or {}
+        for index, chapter in ipairs(chapters) do
+            if tostring(chapter.itemId) == chapter_id then current = index; break end
+        end
+        book.total_chapters = math.max(book.total_chapters, #chapters)
+    end
+    return { book = book, chapter = current }
+end
+
+function FanqieSource:cacheInfo(book)
+    local plugin = self:getPlugin()
+    if not plugin or not plugin.settings then return nil end
+    local Content = require("fanqie.content")
+    local cached = Content.load_cache_index(plugin.settings, book.raw.book_id) or {}
+    local count = 0
+    for _ in pairs(cached) do count = count + 1 end
+    book.cache_count = count
+    return { count = count }
+end
+
+function FanqieSource:coverInfo(book)
+    local plugin = self:getPlugin()
+    if not plugin or not plugin.settings then return nil end
+    local CoverCache = require("fanqie.cover_cache")
+    local H = require("fanqie.helper")
+    local raw = book.raw
+    if raw.cover_path and H.file_exists(raw.cover_path) and plugin:_coverCacheUsable(raw.cover_path) then
+        return { path = raw.cover_path, cached = true }
+    end
+    local existing = CoverCache.find(plugin.settings, raw, function(path)
+        return plugin:_coverCacheUsable(path)
+    end)
+    if existing then return { path = existing, cached = true } end
+    return {
+        path = CoverCache.path(plugin.settings, raw),
+        url = raw.cover,
+        cached = false,
+    }
+end
+
+-- 在 Async 子进程中调用。先写临时文件再改名，避免中断留下半张封面。
+function FanqieSource:fetchCover(book)
+    local info = self:coverInfo(book)
+    if not info or not info.path then error("cover_path_unavailable", 0) end
+    if info.cached then return info.path end
+    if type(info.url) ~= "string" or info.url == "" then error("cover_url_unavailable", 0) end
+    local plugin = self:getPlugin()
+    local data = plugin.client:get_binary(info.url)
+    if type(data) ~= "string" or data == "" then error("cover_download_failed", 0) end
+    local partial = info.path .. ".part"
+    local file = assert(io.open(partial, "wb"))
+    file:write(data)
+    file:close()
+    if not os.rename(partial, info.path) then
+        os.remove(partial)
+        error("cover_save_failed", 0)
+    end
+    return info.path
+end
+
+return FanqieSource

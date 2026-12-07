@@ -1,0 +1,240 @@
+-- 共用的全屏页面，用于书籍详情、章节和项目内的设置。
+local Blitbuffer = require("ffi/blitbuffer")
+local CenterContainer = require("ui/widget/container/centercontainer")
+local Device = require("device")
+local Font = require("ui/font")
+local FrameContainer = require("ui/widget/container/framecontainer")
+local Geom = require("ui/geometry")
+local GestureRange = require("ui/gesturerange")
+local HorizontalGroup = require("ui/widget/horizontalgroup")
+local HorizontalSpan = require("ui/widget/horizontalspan")
+local ImageWidget = require("ui/widget/imagewidget")
+local InputContainer = require("ui/widget/container/inputcontainer")
+local LeftContainer = require("ui/widget/container/leftcontainer")
+local TextBoxWidget = require("ui/widget/textboxwidget")
+local TextWidget = require("ui/widget/textwidget")
+local UIManager = require("ui/uimanager")
+local VerticalGroup = require("ui/widget/verticalgroup")
+local VerticalSpan = require("ui/widget/verticalspan")
+local Widget = require("ui/widget/widget")
+
+local Screen = Device.screen
+local WHITE, BLACK = Blitbuffer.COLOR_WHITE, Blitbuffer.COLOR_BLACK
+local GRAY, PAPER = Blitbuffer.COLOR_GRAY_5, Blitbuffer.COLOR_GRAY_E
+
+local Page = InputContainer:extend{ covers_fullscreen = true, stop_events_propagation = true }
+
+local function scale(value)
+    return math.max(1, math.floor(Screen:scaleBySize(value) + 0.5))
+end
+
+local function label(value, size, width, muted, bold)
+    return TextWidget:new{
+        text = value or "", face = Font:getFace("smallinfofont", size),
+        max_width = width, fgcolor = muted and GRAY or BLACK, bold = bold,
+    }
+end
+
+local function blank(w, h)
+    return Widget:new{ dimen = Geom:new{ w = w, h = h } }
+end
+
+local function gap(h)
+    return VerticalSpan:new{ width = scale(h) }
+end
+
+local function frame(widget, w, h, bg, left)
+    local layout = left and LeftContainer or CenterContainer
+    return FrameContainer:new{
+        padding = 0, bordersize = 0, background = bg,
+        layout:new{ dimen = Geom:new{ w = w, h = h }, widget },
+    }
+end
+
+local function line(w)
+    return frame(blank(w, 1), w, 1, PAPER)
+end
+
+function Page:_target(callback, box)
+    if callback then self.targets[#self.targets + 1] = { callback = callback, box = box } end
+    return box
+end
+
+function Page:_header(w)
+    local h, side = scale(64), scale(90)
+    local title = VerticalGroup:new{
+        align = "center", label(self.title, 23, w - 2 * side, false, true),
+        gap(4), label(self.subtitle, 14, w - 2 * side, true),
+    }
+    local heading = HorizontalGroup:new{
+        align = "center",
+        self:_target(function() self:onClose() end, frame(label("‹  返回", 17, side, false, true), side, h)),
+        frame(title, w - 2 * side, h),
+        self:_target(self.on_action, frame(label(self.action_label, 16, side), side, h)),
+    }
+    return heading, h
+end
+
+function Page:_hero(w, available)
+    local hero = self.hero
+    local cover_w = math.min(scale(110), math.floor(w / 4))
+    local cover_h = math.floor(cover_w * 1.4)
+    local pad = scale(19)
+    local cover
+    if hero.cover_path then
+        cover = ImageWidget:new{
+            file = hero.cover_path, width = cover_w, height = cover_h, scale_factor = 0, file_do_cache = true,
+        }
+    else
+        cover = label(hero.source_name, 15, cover_w - scale(8), true)
+    end
+    local cover_box = frame(cover, cover_w, cover_h, PAPER)
+    local text_w = w - cover_w - 2 * pad - scale(16)
+    local title = TextBoxWidget:new{
+        text = hero.title, width = text_w, height = scale(70), face = Font:getFace("smallinfofont", 23),
+        bold = true,
+    }
+    local text_stack = VerticalGroup:new{
+        align = "left", title,
+        label(hero.author, 17, text_w, true), gap(9),
+        label(hero.meta, 15, text_w, true),
+    }
+    local hero_row = HorizontalGroup:new{
+        align = "center", HorizontalSpan:new{ width = pad }, cover_box,
+        HorizontalSpan:new{ width = scale(16) }, text_stack,
+    }
+    local blocks = VerticalGroup:new{ align = "center", gap(16), hero_row, gap(14) }
+    local rows_height = (#(self.rows or {})) * scale(52)
+    local text_height = math.min(scale(205), available - cover_h - rows_height - scale(55))
+    if hero.description and hero.description ~= "" and text_height >= scale(40) then
+        blocks[#blocks + 1] = TextBoxWidget:new{
+            text = hero.description, width = w - 2 * pad, height = text_height,
+            face = Font:getFace("smallinfofont", 17), fgcolor = GRAY,
+        }
+        blocks[#blocks + 1] = gap(12)
+    end
+    return blocks
+end
+
+function Page:_row(row, w, h)
+    local pad, hint_width = scale(19), row.hint and math.floor(w / 4) or scale(24)
+    local text_w = w - 2 * pad - hint_width - scale(10)
+    local title = label(row.label, 18, text_w, row.disabled, row.primary or row.active)
+    local lines = VerticalGroup:new{ align = "left", title }
+    if row.subtitle and row.subtitle ~= "" then
+        lines[#lines + 1] = gap(4)
+        lines[#lines + 1] = label(row.subtitle, 13, text_w, true)
+    end
+    local content = HorizontalGroup:new{
+        align = "center",
+        HorizontalSpan:new{ width = pad }, frame(lines, text_w, h, nil, true),
+        HorizontalSpan:new{ width = scale(10) },
+        frame(label(row.hint or (row.callback and "›"), 15, hint_width, true), hint_width, h),
+    }
+    return self:_target(row.disabled ~= true and row.callback, frame(content, w, h, row.active and PAPER))
+end
+
+function Page:update(rows, page)
+    if rows then self.rows = rows end
+    if self[1] then self[1]:free() end
+    self.targets = {}
+    local w, h = self.dimen.w, self.dimen.h
+    local header, header_h = self:_header(w)
+    local stack = VerticalGroup:new{ align = "center", header, line(w) }
+    local body_h = h - header_h - 1 - scale(49)
+    if self.hero then
+        local hero = self:_hero(w, body_h)
+        stack[#stack + 1] = hero
+        body_h = body_h - hero:getSize().h
+    end
+    local row_h = scale(self.hero and 51 or 54)
+    local per_page = math.max(1, math.floor(body_h / (row_h + 1)))
+    self.per_page = per_page
+    self.pages = math.max(1, math.ceil(#self.rows / per_page))
+    self.page = math.max(1, math.min(page or self.page or 1, self.pages))
+    local shown = math.min(per_page, #self.rows - (self.page - 1) * per_page)
+    for i = 1, shown do
+        local row = self.rows[(self.page - 1) * per_page + i]
+        stack[#stack + 1] = self:_row(row, w, row_h)
+        stack[#stack + 1] = line(w)
+    end
+    local residual = math.max(1, body_h - shown * (row_h + 1))
+    if #self.rows == 0 and self.empty_text then
+        stack[#stack + 1] = frame(label(self.empty_text, 18, w - scale(38), true), w, residual)
+    else
+        stack[#stack + 1] = blank(w, residual)
+    end
+    if self.pages > 1 then
+        local fh, fw = scale(48), math.floor(w / 3)
+        local footer = HorizontalGroup:new{
+            align = "center",
+            self:_target(function() self:advance(-1) end, frame(label("‹  上一屏", 15, fw, self.page == 1), fw, fh)),
+            frame(label(string.format("%d / %d", self.page, self.pages), 14, fw, true), fw, fh),
+            self:_target(function() self:advance(1) end, frame(label("下一屏  ›", 15, fw, self.page == self.pages), w - 2 * fw, fh)),
+        }
+        stack[#stack + 1] = line(w)
+        stack[#stack + 1] = footer
+    end
+    self[1] = FrameContainer:new{ padding = 0, bordersize = 0, background = WHITE, width = w, height = h, stack }
+    UIManager:setDirty(self, "ui", self.dimen)
+end
+
+function Page:init()
+    self.dimen = Screen:getSize()
+    self.rows = self.rows or {}
+    self.ges_events = {
+        TapPage = { GestureRange:new{ ges = "tap", range = self.dimen } },
+        SwipePage = { GestureRange:new{ ges = "swipe", range = self.dimen } },
+    }
+    self.key_events.Close = { { "Back" } }
+    self:update()
+end
+
+function Page:onSetDimensions(dimen)
+    if dimen and (self.dimen.w ~= dimen.w or self.dimen.h ~= dimen.h) then
+        self.dimen.w, self.dimen.h = dimen.w, dimen.h
+        self:update()
+    end
+end
+
+function Page:advance(delta)
+    local page = math.max(1, math.min(self.pages, self.page + delta))
+    if page ~= self.page then self:update(nil, page) end
+end
+
+function Page:onSwipePage(_, ges)
+    if ges.direction == "north" or ges.direction == "west" then
+        self:advance(1)
+    elseif ges.direction == "south" or ges.direction == "east" then
+        self:advance(-1)
+    end
+    return true
+end
+
+function Page:onTapPage(_, ges)
+    for _, target in ipairs(self.targets) do
+        if target.box.dimen and target.box.dimen:contains(ges.pos) then
+            target.callback()
+            break
+        end
+    end
+    return true
+end
+
+function Page:onClose()
+    UIManager:close(self)
+    return true
+end
+
+function Page:onCloseWidget()
+    self.closed = true
+    if self.on_close then self.on_close(self) end
+end
+
+function Page.show(opts)
+    local view = Page:new(opts)
+    UIManager:show(view)
+    return view
+end
+
+return Page

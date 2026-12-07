@@ -1,0 +1,9 @@
+app/node_modules/
+app/dist/
+.venv/
+__pycache__/
+.DS_Store
+._*
+/tests/shelf_cache.lua
+/device-backups/
+/device-diagnostics/

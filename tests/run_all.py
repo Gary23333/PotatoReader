@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Run all local Lua syntax checks and behavior suites."""
+from pathlib import Path
+import os
+import shutil
+import subprocess
+import sys
+
+try:
+    from lupa import lua51
+    LuaRuntime = lua51.LuaRuntime
+except ImportError:
+    print("Missing test dependency: python -m pip install -r tests/requirements-test.txt", file=sys.stderr)
+    raise SystemExit(2)
+
+ROOT = Path(__file__).resolve().parents[1]
+TESTS = ROOT / "tests"
+UNIFIED = ROOT / "03-custom" / "unified_ui.koplugin"
+FANQIE = ROOT / "01-fanqie-plugin" / "fanqie.koplugin"
+
+
+def runtime() -> LuaRuntime:
+    lua = LuaRuntime(unpack_returned_tuples=True)
+    lua.globals().ROOT = str(ROOT)
+    lua.globals().UNIFIED_ROOT = str(UNIFIED)
+    lua.globals().FANQIE_ROOT = str(FANQIE)
+    lua.globals().TEST_ROOT = str(TESTS)
+    package_path = ";".join([
+        str(UNIFIED / "?.lua"),
+        str(FANQIE / "?.lua"),
+        str(TESTS / "?.lua"),
+    ])
+    lua.execute("package.path = ... .. ';' .. package.path", package_path)
+    lua.execute('require("test_helpers")')
+    return lua
+
+
+def main() -> int:
+    luajit = os.environ.get("LUAJIT") or shutil.which("luajit")
+    if not luajit:
+        print("LuaJIT is required for syntax checks; set LUAJIT to its executable path.", file=sys.stderr)
+        return 2
+    production_roots = [FANQIE, ROOT / "03-custom"]
+    lua_files = sorted(path for root in production_roots for path in root.rglob("*.lua"))
+    for path in lua_files + sorted(TESTS.glob("*.lua")):
+        env = os.environ.copy()
+        env["LUA_FILE"] = str(path)
+        result = subprocess.run(
+            [luajit, "-e", "assert(loadfile(os.getenv('LUA_FILE')))"],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode:
+            print(result.stdout + result.stderr, file=sys.stderr)
+            raise RuntimeError(f"LuaJIT syntax check failed: {path}")
+    for path in sorted((ROOT / "03-custom").glob("*.sh")):
+        subprocess.run(["sh", "-n", str(path)], check=True)
+    print(f"Syntax: {len(lua_files)} production Lua files and {len(list(TESTS.glob('*.lua')))} test Lua files passed")
+
+    total = 0
+    for spec in sorted(TESTS.glob("*_spec.lua")):
+        lua = runtime()
+        lua.execute(spec.read_text(encoding="utf-8"))
+        count = int(lua.globals().ASSERTIONS)
+        total += count
+        print(f"PASS {spec.name}: {count} assertions")
+    print(f"ALL PASS: {len(list(TESTS.glob('*_spec.lua')))} suites, {total} assertions")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

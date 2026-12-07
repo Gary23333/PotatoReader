@@ -1,0 +1,10 @@
+PotatoReader 对 hesan1232/fanqie.koplugin v2.16.36 的修改
+上游：https://github.com/hesan1232/fanqie.koplugin
+原始发行版：https://github.com/hesan1232/fanqie.koplugin/releases/tag/v2.16.36
+
+Copyright (C) 2024-2026 fanqie.koplugin contributors
+GNU General Public License version 3 only。许可证全文见同目录 LICENSE。
+
+本目录提供 main.lua、fanqie/bookshelf.lua 和 fanqie/download.lua
+的修改版，用于统一书架的离线快照和三档章节缓存。其他模块、字体和
+完整的上游第三方许可声明见上游发行版。

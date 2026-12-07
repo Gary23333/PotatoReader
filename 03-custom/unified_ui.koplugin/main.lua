@@ -1,0 +1,621 @@
+-- 「PotatoReader」插件：控制器只依赖统一模型、注册表与内容源能力。
+local WidgetContainer = require("ui/widget/container/widgetcontainer")
+local UIManager = require("ui/uimanager")
+local InfoMessage = require("ui/widget/infomessage")
+local InputDialog = require("ui/widget/inputdialog")
+local NetworkMgr = require("ui/network/manager")
+local logger = require("logger")
+local _ = require("gettext")
+
+local Registry = require("unified.registry")
+local Library = require("unified.library")
+local CacheService = require("unified.cache_service")
+local Models = require("unified.models")
+local FanqieSource = require("unified.sources.fanqie")
+
+local UnifiedUI = WidgetContainer:new{
+    name = "unified_ui",
+}
+
+local SORTS = {
+    { key = "recent", label = "最近阅读" },
+    { key = "added", label = "加入顺序" },
+    { key = "title", label = "书名" },
+    { key = "progress", label = "阅读进度" },
+    { key = "source", label = "内容源" },
+}
+
+function UnifiedUI:_setup()
+    if self.registry then return end
+    self.registry = Registry.new()
+    self.library = Library.new(self.registry, { async = self.async })
+    self.cache_service = CacheService.new(self.registry)
+    self.sort_key = "recent"
+    self.sort_asc = false
+    self.filter_text = ""
+    self.mode = "shelf"
+    local ok, source_or_err = pcall(function()
+        local source = FanqieSource.new(function() return self:_findFanqie() end)
+        assert(self.registry:register(source))
+        return source
+    end)
+    if not ok then logger.warn("[unified_ui] source setup failed: ", tostring(source_or_err)) end
+end
+
+function UnifiedUI:init()
+    self:_setup()
+    self:onDispatcherRegisterActions()
+    if self.ui and self.ui.menu then
+        self.ui.menu:registerToMainMenu(self)
+    end
+    if self.ui and self.ui.document then
+        local ok, chrome = pcall(function()
+            local source = self.registry:get("fanqie")
+            local session = source and source:getReadingSession()
+            if session then return require("unified.ui.reader").attach(self.ui, self, session) end
+        end)
+        if ok then self.reader = chrome else logger.warn("[unified_ui] reader setup failed:", tostring(chrome)) end
+    end
+end
+
+function UnifiedUI:_target()
+    if self.ui then return self.ui end
+    return UIManager:getTopmostVisibleWidget()
+end
+
+--- 判定一个对象是不是西红柿插件实例。
+--- 🔴 不能用 name == "fanqie"：FileManager:registerModule 会把插件改名成
+---    "filemanager" .. name（即 "filemanagerfanqie"），ReaderUI 侧行为也可能不同。
+---    所以按「有没有西红柿的能力」来判断，name 只作辅助。
+local function isFanqiePlugin(obj)
+    if type(obj) ~= "table" then return false end
+    if type(obj.showBookshelf) == "function" then return true end
+    if type(obj.get_shelf) == "function" then return true end
+    local n = obj.name
+    return n == "fanqie" or n == "filemanagerfanqie"
+end
+
+function UnifiedUI:_findFanqie(ui)
+    ui = ui or self:_target()
+    if not ui then return nil end
+
+    -- ① 命名字段（registerModule 会存 self[name]，这是最可靠的）
+    local ok1, p1 = pcall(function() return ui.fanqie end)
+    if ok1 and isFanqiePlugin(p1) then return p1 end
+
+    -- ② WidgetContainer 数组子控件
+    local ok2, p2 = pcall(function()
+        for i = 1, #ui do
+            if isFanqiePlugin(ui[i]) then return ui[i] end
+        end
+        return nil
+    end)
+    if ok2 and p2 then return p2 end
+
+    -- ③ 嵌套一层
+    local ok3, p3 = pcall(function() return ui.ui and ui.ui.fanqie end)
+    if ok3 and isFanqiePlugin(p3) then return p3 end
+
+    return nil
+end
+
+function UnifiedUI:_showInfo(text, timeout)
+    UIManager:show(InfoMessage:new{ text = tostring(text), timeout = timeout or 3 })
+end
+
+function UnifiedUI:_closeDialog(field)
+    local dialog = self[field]
+    self[field] = nil
+    if dialog then UIManager:close(dialog) end
+end
+
+function UnifiedUI:close()
+    for _, field in ipairs({ "_reader_settings", "_download_jobs", "_cache", "_chapters", "_detail" }) do
+        self:_closeDialog(field)
+    end
+    if self.store then self.store:close() end
+    self:_closeDialog("_dialog")
+    self:_closeDialog("_sort_dialog")
+    self:_closeDialog("_search_dialog")
+    local view = self.view
+    self.view = nil
+    if view then UIManager:close(view) end
+end
+
+function UnifiedUI:onSetupShowReader()
+    self:close()
+end
+
+function UnifiedUI:onCloseDocument()
+    if self.reader then
+        self:close()
+        self.reader:detach()
+        self.reader = nil
+    end
+end
+
+function UnifiedUI:onPageUpdate(page)
+    if self.reader and self.reader.progress then self.reader:updateProgress(page) end
+end
+
+function UnifiedUI:onPosUpdate(_, page)
+    self:onPageUpdate(page)
+end
+
+function UnifiedUI:onSetDimensions()
+    if self.reader and self.reader.header then self.reader:resize() end
+end
+
+function UnifiedUI:runSource(tag, work, done)
+    local async = self.library.async
+    if not async then done(false, nil, "内容源暂不可用"); return end
+    local ok, err = pcall(async.run, work, done, { poll_interval = 0.2, timeout = 45, tag = tag })
+    if not ok then done(false, nil, err) end
+end
+
+function UnifiedUI:_page(field, opts)
+    self:_closeDialog(field)
+    opts.on_close = function(view)
+        if self[field] == view then self[field] = nil end
+    end
+    local page = require("unified.ui.page").show(opts)
+    self[field] = page
+    return page
+end
+
+function UnifiedUI:_selectedBooks()
+    if self.mode == "recent" then
+        local recent = {}
+        for _, book in ipairs(self.library:select{ sort = "recent", asc = false }) do
+            if book.last_read_at > 0 or book.read_chapters > 0 or book.progress > 0 then
+                recent[#recent + 1] = book
+                if #recent == 6 then break end
+            end
+        end
+        return recent
+    end
+    return self.library:select{
+        sort = self.sort_key,
+        asc = self.sort_asc,
+        filter = self.filter_text,
+    }
+end
+
+function UnifiedUI:_viewState(total, loading)
+    local sources = self.registry:list(true)
+    local prefix = #sources == 1 and (sources[1].name .. " · ") or ""
+    local state = {
+        mode = self.mode, subtitle = prefix .. tostring(total) .. " 本藏书",
+        wifi_on = NetworkMgr:isWifiOn(), loading = loading == true,
+        empty_text = "书架暂无藏书",
+    }
+    if self.mode == "recent" then
+        state.meta = "最近阅读 · 最多 6 本"
+        state.empty_text = "暂无阅读记录"
+    elseif self.filter_text ~= "" then
+        state.meta = "搜索 · " .. self.filter_text
+        state.empty_text = "没有找到匹配的书籍"
+    else
+        for _, sort in ipairs(SORTS) do
+            if sort.key == self.sort_key then
+                state.meta = sort.label .. (self.sort_asc and " · 正序" or " · 倒序")
+                break
+            end
+        end
+    end
+    return state
+end
+
+function UnifiedUI:_render(reset, loading, total)
+    if self.view then
+        self.view:setBooks(self:_selectedBooks(), self:_viewState(total or #self.library:allBooks(), loading), reset)
+    end
+end
+
+function UnifiedUI:setMode(mode)
+    if mode ~= "recent" and mode ~= "shelf" or self.mode == mode then return end
+    self.mode = mode
+    self:_render(true, self.library:snapshot().loading)
+end
+
+function UnifiedUI:showStore(source)
+    if not source then
+        for _, candidate in ipairs(self.registry:list(true)) do
+            if type(candidate.fetchStore) == "function" then source = candidate; break end
+        end
+    end
+    if not source then self:_showInfo("书城暂不可用"); return end
+    self:_closeDialog("_dialog")
+    if not self.store then return require("unified.store").show(self, source) end
+end
+
+function UnifiedUI:onNetworkConnected()
+    if self.view then self.view:setWifi(NetworkMgr:isWifiOn()) end
+    if self.store and self.store.view then self.store.view:setWifi(NetworkMgr:isWifiOn()) end
+end
+
+UnifiedUI.onNetworkDisconnected = UnifiedUI.onNetworkConnected
+UnifiedUI.onResume = UnifiedUI.onNetworkConnected
+
+function UnifiedUI:toggleWifi()
+    local update = function() self:onNetworkConnected() end
+    if NetworkMgr:isWifiOn() then
+        NetworkMgr:toggleWifiOff(update, true)
+    else
+        NetworkMgr:toggleWifiOn(update, false, true)
+    end
+end
+
+function UnifiedUI:showGlobalSettings()
+    local menu = self.ui and self.ui.menu
+    if not menu or not menu.onShowMenu then return end
+    if not menu.tab_item_table then menu:setUpdateItemTable() end
+    for index, tab in ipairs(menu.tab_item_table or {}) do
+        if tab.icon == "appbar.settings" then
+            return menu:onShowMenu(index)
+        end
+    end
+    return menu:onShowMenu(2)
+end
+
+function UnifiedUI:open()
+    self:_setup()
+    self:close()
+    local cached = self.library:loadCached()
+    local BookGrid = require("unified.ui.book_grid")
+    local self_ref = self
+    local opts = self:_viewState(#cached)
+    opts.title = "PotatoReader"
+    opts.keep_home = true
+    opts.books = self:_selectedBooks()
+    opts.on_select = function(book) self_ref:showBook(book) end
+    opts.on_hold = opts.on_select
+    opts.on_actions = function() self_ref:showActions() end
+    opts.on_refresh = function() self_ref:refresh(true) end
+    opts.on_sort = function() self_ref:showSort() end
+    opts.on_store = function() self_ref:showStore() end
+    opts.on_shelf = function() self_ref:setMode("shelf") end
+    opts.on_recent = function() self_ref:setMode("recent") end
+    opts.on_wifi = function() self_ref:toggleWifi() end
+    opts.on_settings = function() self_ref:showGlobalSettings() end
+    opts.on_page_changed = function(_, first, last, view)
+        self_ref:_loadPageCovers(view, first, last)
+    end
+    opts.on_close = function() self_ref.view = nil end
+    self.view = BookGrid.show(opts)
+    self:refresh(false)
+    return self.view
+end
+
+function UnifiedUI:refresh(force_refresh)
+    self:_setup()
+    if self.library:snapshot().loading then return false end
+    if force_refresh then self:_render(false, true) end
+    return self.library:refresh({ force_refresh = force_refresh == true }, function(books, status)
+        if not self.view then return end
+        self:_render(false, status.loading, #books)
+        if (#books == 0 or force_refresh) and not status.loading then
+            if next(status.errors) then
+                local _, message = next(status.errors)
+                self:_showInfo("书架刷新失败：" .. tostring(message))
+            elseif #self.registry:list(true) == 0 then
+                self:_showInfo("未找到可用的内容源，请先启用西红柿插件")
+            end
+        end
+    end)
+end
+
+function UnifiedUI:showActions()
+    local function after_close(action)
+        return function()
+            self:_closeDialog("_dialog")
+            action()
+        end
+    end
+    local rows = {
+        { label = "搜索书架", callback = after_close(function() self:showSearch() end) },
+        { label = "排序方式", callback = after_close(function() self:showSort() end) },
+        { label = "刷新书架", callback = after_close(function() self:refresh(true) end) },
+        { label = "内容源状态", callback = after_close(function() self:showSources() end) },
+        { label = "西红柿书城", callback = after_close(function() self:showStore() end) },
+        { label = "缓存任务", callback = after_close(function() self:showDownloadJobs() end) },
+    }
+    return self:_page("_dialog", { title = "书架操作", subtitle = "PotatoReader", rows = rows })
+end
+
+function UnifiedUI:showSort()
+    local rows = {}
+    for _, sort in ipairs(SORTS) do
+        local key = sort.key
+        local active = self.sort_key == key
+        local default_ascending = key == "title" or key == "source" or key == "added"
+        local ascending = active and self.sort_asc or not active and default_ascending
+        rows[#rows + 1] = {
+            label = sort.label, active = active, hint = ascending and "正序" or "倒序",
+            callback = function()
+                if self.sort_key == key then self.sort_asc = not self.sort_asc
+                else self.sort_key, self.sort_asc = key, default_ascending end
+                self:_closeDialog("_sort_dialog")
+                self.mode = "shelf"
+                self:_render(true)
+            end,
+        }
+    end
+    return self:_page("_sort_dialog", { title = "书架排序", rows = rows })
+end
+
+function UnifiedUI:showSearch()
+    self:_closeDialog("_search_dialog")
+    local self_ref = self
+    local dialog
+    dialog = InputDialog:new{
+        title = "搜索「PotatoReader」",
+        input = self.filter_text or "",
+        input_hint = "书名 / 作者 / 内容源，留空清除",
+        buttons = {{{
+            text = "取消",
+            callback = function() self_ref:_closeDialog("_search_dialog") end,
+        }, {
+            text = "确定",
+            is_enter_default = true,
+            callback = function()
+                local text = dialog:getInputText() or ""
+                self_ref.filter_text = text:match("^%s*(.-)%s*$") or ""
+                self_ref:_closeDialog("_search_dialog")
+                self_ref.mode = "shelf"
+                self_ref:_render(true)
+            end,
+        }}},
+    }
+    self._search_dialog = dialog
+    UIManager:show(dialog)
+    dialog:onShowKeyboard()
+end
+
+function UnifiedUI:showSources()
+    local rows = {}
+    for _, source in ipairs(self.registry:list(false)) do
+        local available = type(source.isAvailable) ~= "function" or source:isAvailable()
+        local books = self.library.by_source[source.id] or {}
+        local current = source
+        rows[#rows + 1] = { label = source.name, hint = available and "已连接" or "不可用",
+            subtitle = string.format("%d 本藏书", #books) }
+        if available and current.login and current.accountReady then
+            rows[#rows + 1] = {
+                label = "西红柿扫码登录", hint = current:accountReady() and "已配置" or "未配置",
+                callback = function() current:login() end,
+            }
+        end
+    end
+    return self:_page("_dialog", { title = "内容源", rows = rows, empty_text = "尚未注册内容源" })
+end
+
+function UnifiedUI:_sourceFor(book)
+    return book and self.registry:get(book.source) or nil
+end
+
+function UnifiedUI:showBook(book, in_store)
+    local source = self:_sourceFor(book)
+    if not source then self:_showInfo("内容源不可用"); return end
+    if type(source.cacheInfo) == "function" then pcall(source.cacheInfo, source, book) end
+    if not book.cover_path and type(source.coverInfo) == "function" then
+        local ok, info = pcall(source.coverInfo, source, book)
+        if ok and info and info.cached then book.cover_path = info.path end
+    end
+    local rows = {{
+        label = (book.read_chapters > 0 or book.progress > 0) and "继续阅读" or "开始阅读",
+        primary = true,
+        callback = function()
+            local ok, err = source:openBook(book)
+            if not ok then self:_showInfo("无法打开书籍：" .. tostring(err)) end
+        end,
+    }, {
+        label = "章节目录", callback = function() self:showChapters(book) end,
+    }, {
+        label = "离线缓存", hint = string.format("%d 章", book.cache_count),
+        callback = function() self:showCacheOptions(book) end,
+    }}
+    if in_store and type(source.addToShelf) == "function" then
+        rows[#rows + 1] = { label = "加入书架", callback = function()
+            source:addToShelf(book, function(ok)
+                if ok then self:refresh(true) end
+            end)
+        end }
+    end
+    return self:_page("_detail", {
+        title = "书籍详情", subtitle = book.source_name, rows = rows,
+        hero = {
+            title = book.title, source_name = book.source_name, author = book.author,
+            cover_path = book.cover_path, description = book.description,
+            meta = Models.progressText(book),
+        },
+    })
+end
+
+function UnifiedUI:showChapters(book)
+    local source = self:_sourceFor(book)
+    if not source or not source.fetchChapters then self:_showInfo("目录暂不可用"); return end
+    local page = self:_page("_chapters", {
+        title = "章节目录", subtitle = book.title, empty_text = "正在获取章节…",
+        action_label = "刷新", on_action = function() self:showChapters(book) end,
+    })
+    self:runSource("unified_chapters", function() return source:fetchChapters(book) end,
+        function(ok, result, err)
+            if page.closed then return end
+            if not ok or type(result) ~= "table" then
+                page.empty_text = tostring(err or result or "未获取到章节")
+                page:update()
+                return
+            end
+            local rows, current = {}, nil
+            for row, chapter in ipairs(result.entries) do
+                local entry = chapter
+                local active = tostring(book.current_chapter_id) == entry.chapter_id
+                if active then current = row end
+                rows[#rows + 1] = {
+                    label = entry.title, active = active,
+                    hint = active and "当前章节" or entry.cached and "已缓存" or nil,
+                    callback = function()
+                        local opened, message = source:openChapter(book, result.chapters, entry.index)
+                        if opened then self:_closeDialog("_chapters"); self:_closeDialog("_detail")
+                        else self:_showInfo("无法打开章节：" .. tostring(message)) end
+                    end,
+                }
+            end
+            page.subtitle = book.title .. " · " .. tostring(#rows) .. " 章"
+            page.empty_text = "未获取到章节"
+            page:update(rows, 1)
+            if current then page:update(nil, math.ceil(current / page.per_page)) end
+        end)
+    return page
+end
+
+function UnifiedUI:showCacheOptions(book)
+    local source = self:_sourceFor(book)
+    if not source then self:_showInfo("内容源不可用"); return end
+    if type(source.cacheInfo) == "function" then pcall(source.cacheInfo, source, book) end
+    local rows = {}
+    for _, count in ipairs({ 10, 20, 30 }) do
+        local chapters = count
+        rows[#rows + 1] = {
+            label = string.format("缓存后续 %d 章", chapters),
+            callback = function()
+                local request, err = Models.cacheRequest(book, chapters)
+                if not request then self:_showInfo(err); return end
+                self:_closeDialog("_cache")
+                local ok, execute_err = self.cache_service:execute(request)
+                if not ok then self:_showInfo("缓存启动失败：" .. tostring(execute_err)) end
+            end,
+        }
+    end
+    return self:_page("_cache", {
+        title = "离线缓存", subtitle = book.title,
+        action_label = "任务", on_action = function() self:showDownloadJobs() end,
+        hero = {
+            title = book.title, author = book.author, source_name = book.source_name,
+            cover_path = book.cover_path,
+            meta = string.format("已缓存 %d 章", book.cache_count),
+            description = "从当前阅读进度之后开始，已有缓存会自动跳过。",
+        },
+        rows = rows,
+    })
+end
+
+function UnifiedUI:showDownloadJobs()
+    local page = self:_page("_download_jobs", { title = "缓存任务", subtitle = "进度与最近记录", empty_text = "暂无缓存任务" })
+    local statuses = { downloading = "进行中", completed = "已完成", cancelled = "已取消", interrupted = "已中断", failed = "失败" }
+    local previous
+    local function update()
+        if page.closed then return end
+        local rows, summary = {}, {}
+        local function add(job)
+            local title = job.book_title or job.book_id or "离线缓存"
+            local progress = string.format("%d / %d 章", job.current or 0, job.total or 0)
+            local status = statuses[job.status] or "已结束"
+            rows[#rows + 1] = { label = title, subtitle = progress, hint = status, active = job.status == "downloading" }
+            summary[#summary + 1] = title .. progress .. status
+        end
+        for _, source in ipairs(self.registry:list(true)) do
+            if type(source.downloadJobs) == "function" then
+                local job, history = source:downloadJobs()
+                if job then add(job) end
+                for _, previous_job in ipairs(history) do add(previous_job) end
+            end
+        end
+        local fingerprint = table.concat(summary, "\n")
+        if previous ~= fingerprint then previous = fingerprint; page:update(rows) end
+        UIManager:scheduleIn(1.5, update)
+    end
+    update()
+    return page
+end
+
+function UnifiedUI:showReaderSettings(chrome)
+    if not chrome.ui.document then return end
+    if self._reader_settings then return self._reader_settings end
+    chrome:setBarsVisible(false)
+    local Typography = require("unified.ui.typography")
+    self._reader_settings = Typography.show(chrome, function(sheet)
+        if self._reader_settings == sheet then self._reader_settings = nil end
+    end)
+    return self._reader_settings
+end
+
+function UnifiedUI:_ownsView(view)
+    return self.view == view or (self.store and self.store.view == view)
+end
+
+function UnifiedUI:_loadPageCovers(view, first, last)
+    if not view or not self:_ownsView(view) or not view.item_table then return end
+    local books = {}
+    for i = first, last do
+        local entry = view.item_table[i]
+        if entry and entry.book then books[#books + 1] = entry.book end
+    end
+    if #books == 0 then return end
+    view.cover_generation = (view.cover_generation or 0) + 1
+    local generation = view.cover_generation
+    UIManager:scheduleIn(0.2, function() self:_loadNextCover(view, books, 1, generation) end)
+end
+
+function UnifiedUI:_loadNextCover(view, books, index, generation)
+    if generation ~= view.cover_generation or not self:_ownsView(view) or index > #books then return end
+    local book = books[index]
+    local source = self:_sourceFor(book)
+    if not source or type(source.coverInfo) ~= "function" or type(source.fetchCover) ~= "function" then
+        UIManager:scheduleIn(0, function() self:_loadNextCover(view, books, index + 1, generation) end)
+        return
+    end
+    local ok, info = pcall(source.coverInfo, source, book)
+    if ok and info and info.cached and info.path then
+        book.cover_path = info.path
+        view:updateCover(book.uid, info.path)
+        UIManager:scheduleIn(0.05, function() self:_loadNextCover(view, books, index + 1, generation) end)
+        return
+    end
+    if not ok or not info or not info.path or not info.url then
+        UIManager:scheduleIn(0.05, function() self:_loadNextCover(view, books, index + 1, generation) end)
+        return
+    end
+    local async = self.library.async
+    if not async or type(async.run) ~= "function" then return end
+    local self_ref = self
+    async.run(function() return source:fetchCover(book) end, function(success, path)
+        if success and path then
+            book.cover_path = path
+            if self_ref:_ownsView(view) and generation == view.cover_generation then view:updateCover(book.uid, path) end
+        end
+        if self_ref:_ownsView(view) and generation == view.cover_generation then
+            UIManager:scheduleIn(0.05, function()
+                self_ref:_loadNextCover(view, books, index + 1, generation)
+            end)
+        end
+    end, { poll_interval = 0.125, timeout = 30, tag = "unified_ui_covers" })
+end
+
+function UnifiedUI:addToMainMenu(menu_items)
+    local self_ref = self
+    menu_items.unified_ui = {
+        text = _("PotatoReader"),
+        sorting_hint = "tools",
+        callback = function() self_ref:open() end,
+    }
+end
+
+function UnifiedUI:onDispatcherRegisterActions()
+    local ok, Dispatcher = pcall(require, "dispatcher")
+    if not ok or not Dispatcher or not Dispatcher.registerAction then return end
+    Dispatcher:registerAction("unified_ui_bookshelf", {
+        event = "UnifiedUIBookshelf",
+        title = _("PotatoReader"),
+        filemanager = true,
+        reader = true,
+    })
+end
+
+function UnifiedUI:onUnifiedUIBookshelf()
+    self:open()
+    return true
+end
+
+return UnifiedUI

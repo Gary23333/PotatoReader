@@ -1,0 +1,430 @@
+-- 原生书架视图。只读取统一书籍模型，内容动作由控制器提供。
+local Blitbuffer = require("ffi/blitbuffer")
+local CenterContainer = require("ui/widget/container/centercontainer")
+local Device = require("device")
+local Font = require("ui/font")
+local FrameContainer = require("ui/widget/container/framecontainer")
+local Geom = require("ui/geometry")
+local GestureRange = require("ui/gesturerange")
+local HorizontalGroup = require("ui/widget/horizontalgroup")
+local HorizontalSpan = require("ui/widget/horizontalspan")
+local ImageWidget = require("ui/widget/imagewidget")
+local InputContainer = require("ui/widget/container/inputcontainer")
+local TextWidget = require("ui/widget/textwidget")
+local UIManager = require("ui/uimanager")
+local VerticalGroup = require("ui/widget/verticalgroup")
+local VerticalSpan = require("ui/widget/verticalspan")
+local Widget = require("ui/widget/widget")
+local logger = require("logger")
+
+local Models = require("unified.models")
+local Screen = Device.screen
+local ICON_DIR = debug.getinfo(1, "S").source:match("^@(.*)/book_grid%.lua$") .. "/icons"
+local BLACK, WHITE = Blitbuffer.COLOR_BLACK, Blitbuffer.COLOR_WHITE
+local DIVIDER, MUTED, PAPER = Blitbuffer.COLOR_GRAY_C, Blitbuffer.COLOR_GRAY_5, Blitbuffer.COLOR_GRAY_E
+
+local BookGrid = InputContainer:extend{ covers_fullscreen = true, stop_events_propagation = true }
+BookGrid.COLS = 3
+BookGrid.ROWS = 2
+
+local function scale(value)
+    return math.max(1, math.floor(Screen:scaleBySize(value) + 0.5))
+end
+
+local function text(value, size, opts)
+    opts = opts or {}
+    return TextWidget:new{
+        text = value, face = Font:getFace("smallinfofont", size),
+        fgcolor = opts.color or BLACK, bold = opts.bold, max_width = opts.width,
+    }
+end
+
+local function icon(name, size, dimmed)
+    return ImageWidget:new{
+        file = ICON_DIR .. "/" .. name .. ".svg", width = size, height = size,
+        alpha = true, dim = dimmed,
+    }
+end
+
+-- FrameContainer records the painted bounds, including layouts nested inside rows.
+local function box(child, width, height, background)
+    return FrameContainer:new{
+        margin = 0, padding = 0, bordersize = 0, background = background,
+        CenterContainer:new{ dimen = Geom:new{ w = width, h = height }, child },
+    }
+end
+
+local function strip(width, height, color)
+    local space = Widget:new{ dimen = Geom:new{ w = width, h = height } }
+    return FrameContainer:new{ padding = 0, bordersize = 0, background = color, space }
+end
+
+local function spacer(height)
+    return VerticalSpan:new{ width = height }
+end
+
+local function hit(widget, pos)
+    return widget.dimen and widget.dimen:contains(pos)
+end
+
+function BookGrid.metrics(width, height)
+    local pad, gap, row_gap = scale(21), scale(13), scale(12)
+    local slot_w = math.max(1, math.floor((width - 2 * pad - (BookGrid.COLS - 1) * gap) / BookGrid.COLS))
+    local cell_h = math.max(1, math.floor((height - row_gap) / BookGrid.ROWS))
+    local cover_h = math.max(1, cell_h - scale(48))
+    local cover_w = math.min(slot_w - 2, math.max(1, math.floor(cover_h / 1.39)))
+    cover_h = math.max(1, math.min(cover_h, math.floor(cover_w * 1.39)))
+    return {
+        cols = BookGrid.COLS, rows = BookGrid.ROWS, perpage = BookGrid.COLS * BookGrid.ROWS,
+        gap = gap, row_gap = row_gap, slot_w = slot_w, cell_h = cell_h,
+        cover_w = cover_w, cover_h = cover_h,
+    }
+end
+
+local function makeCover(entry, metrics)
+    local cover
+    if entry.cover_path then
+        cover = ImageWidget:new{
+            file = entry.cover_path, width = metrics.cover_w, height = metrics.cover_h,
+            scale_factor = 0, file_do_cache = true,
+        }
+    else
+        local title = text(entry.title, 18, { bold = true, width = metrics.cover_w - scale(14) })
+        local source = text(entry.source_name, 13, { color = MUTED })
+        cover = VerticalGroup:new{ align = "center", title, spacer(scale(9)), source }
+    end
+    return FrameContainer:new{
+        bordersize = 1, color = DIVIDER, padding = 0, margin = 0,
+        background = entry.cover_path and WHITE or PAPER,
+        CenterContainer:new{ dimen = Geom:new{ w = metrics.cover_w, h = metrics.cover_h }, cover },
+    }
+end
+
+function BookGrid.buildEntries(books, opts)
+    local entries = {}
+    for _, book in ipairs(books or {}) do
+        local current = book
+        local meta = opts.book_meta and opts.book_meta(current) or Models.progressText(current)
+        if not opts.book_meta and current.cache_count and current.cache_count > 0 then
+            meta = meta .. " · 缓存 " .. tostring(current.cache_count) .. " 章"
+        end
+        entries[#entries + 1] = {
+            uid = current.uid, title = current.title, cover_path = current.cover_path,
+            source_name = current.source_name or "", meta = meta, book = current,
+            on_tap = function() if opts.on_select then opts.on_select(current) end end,
+            on_hold = function() if opts.on_hold then opts.on_hold(current) end end,
+        }
+    end
+    return entries
+end
+
+function BookGrid:_button(key, child, width, height, background)
+    local target = box(child, width, height, background)
+    self.targets[#self.targets + 1] = { key = key, widget = target }
+    return target
+end
+
+function BookGrid:_header(width, heights)
+    local title = text(self.mode == "recent" and "最近阅读" or self.title, 25, { bold = true })
+    local summary = self.subtitle or ""
+    local caption = text(summary, 14, { color = MUTED, width = width - scale(140) })
+    local heading = VerticalGroup:new{ align = "center", title, spacer(scale(4)), caption }
+    local side = scale(65)
+    local control = self:_button("controls", icon("drawer", scale(25)), width, heights.top)
+    local title_row = HorizontalGroup:new{
+        align = "center",
+        self:_button(self.mode == "store" and "back" or "actions",
+            self.mode == "store" and text("‹ 返回", 16, { bold = true }) or icon("menu", scale(24)), side, heights.title),
+        box(heading, width - 2 * side, heights.title),
+        self:_button(self.mode == "store" and "search" or "refresh",
+            self.mode == "store" and text("搜索", 16, { bold = true }) or icon("refresh", scale(23), self.loading),
+            side, heights.title),
+    }
+
+    local pad = scale(21)
+    local meta_label = self.loading and "正在刷新…" or self.meta or ""
+    local mode = text(meta_label, 14, { color = MUTED, width = width - scale(160) })
+    local tools = self.mode == "shelf" and self:_button("sort", text("排序", 14), scale(76), heights.meta)
+        or self.mode == "store" and self:_button("refresh", text("刷新", 14), scale(76), heights.meta)
+        or Widget:new{ dimen = Geom:new{ w = scale(76), h = 1 } }
+    local filler = math.max(0, width - pad - mode:getSize().w - tools:getSize().w)
+    local meta_row = HorizontalGroup:new{
+        align = "center",
+        HorizontalSpan:new{ width = pad }, mode, HorizontalSpan:new{ width = filler }, tools,
+    }
+    local header = VerticalGroup:new{ align = "center", control, title_row, strip(width, 1, DIVIDER) }
+    if self.mode == "store" then
+        local tabs = HorizontalGroup:new{ align = "center" }
+        local options = { {"featured", "精选"}, {"rank", "榜单"}, {"categories", "分类"} }
+        for index, tab in ipairs(options) do
+            local slot = math.floor(index * width / #options) - math.floor((index - 1) * width / #options)
+            local active = self.store_tab == tab[1] or (tab[1] == "categories" and self.store_tab == "category")
+            tabs[index] = self:_button(tab[1], text(tab[2], 16, { bold = active }), slot, heights.tabs, active and PAPER)
+        end
+        header[#header + 1] = tabs
+    end
+    header[#header + 1] = box(meta_row, width, heights.meta)
+    return header
+end
+
+function BookGrid:_grid(width, height, first)
+    local metrics = BookGrid.metrics(width, height)
+    self._grid_metrics = metrics
+    local grid = VerticalGroup:new{ align = "center" }
+    self.layout = {}
+    self.visible = {}
+    if #self.item_table == 0 then
+        local empty = text(self.empty_text or "书架为空", 20, { color = MUTED })
+        return box(empty, width, height)
+    end
+    for r = 1, metrics.rows do
+        local row = HorizontalGroup:new{ align = "top" }
+        local cells = {}
+        for column = 1, metrics.cols do
+            if column > 1 then row[#row + 1] = HorizontalSpan:new{ width = metrics.gap } end
+            local index = first - 1 + (r - 1) * metrics.cols + column
+            local entry = self.item_table[index]
+            if entry then
+                entry.idx = index
+                local cover = makeCover(entry, metrics)
+                local cover_slot = CenterContainer:new{
+                    dimen = Geom:new{ w = metrics.slot_w, h = metrics.cover_h + 2 }, cover,
+                }
+                local stack = VerticalGroup:new{
+                    align = "center",
+                    cover_slot, spacer(scale(7)),
+                    text(entry.title, 16, { bold = true, width = metrics.slot_w - scale(6) }),
+                    spacer(scale(3)),
+                    text(entry.meta, 12, { color = MUTED, width = metrics.slot_w - scale(6) }),
+                }
+                local target = box(stack, metrics.slot_w, metrics.cell_h)
+                local cell = { entry = entry, target = target, cover_slot = cover_slot }
+                row[#row + 1] = target
+                cells[#cells + 1] = cell
+                self.visible[entry.uid] = cell
+            else
+                row[#row + 1] = Widget:new{ dimen = Geom:new{ w = metrics.slot_w, h = metrics.cell_h } }
+            end
+        end
+        grid[#grid + 1] = row
+        if r < metrics.rows then grid[#grid + 1] = spacer(metrics.row_gap) end
+        self.layout[r] = cells
+    end
+    return box(grid, width, height)
+end
+
+function BookGrid:_pages(width, height, first, last)
+    local bar = HorizontalGroup:new{ align = "center" }
+    local side = scale(70)
+    local can_page = self.page_num > 1 or self.has_more
+    local position = #self.item_table > 0 and string.format("%d–%d / %d 本", first, last, #self.item_table) or ""
+    if can_page then
+        bar[1] = self:_button("previous", text("‹", 24, { color = self.page > 1 and BLACK or MUTED }), side, height)
+    else
+        bar[1] = HorizontalSpan:new{ width = side }
+    end
+    bar[2] = box(text(position, 13, { color = MUTED }), width - 2 * side, height)
+    if can_page then
+        local more = self.page == self.page_num and self.has_more
+        local caption = more and "更多 ›" or "›"
+        bar[3] = self:_button("next", text(caption, more and 14 or 24,
+            { color = (self.page < self.page_num or more) and BLACK or MUTED }), side, height)
+    end
+    return box(bar, width, height)
+end
+
+function BookGrid:_dock(width, height)
+    local tabs = {
+        { "store", "store", "书城" }, { "shelf", "library", "书架" },
+        { "recent", "clock", "最近" }, { "wifi", "wifi", self.wifi_on and "Wi-Fi" or "Wi-Fi 关" },
+    }
+    local row = HorizontalGroup:new{ align = "center" }
+    for i, tab in ipairs(tabs) do
+        local slot = math.floor(i * width / #tabs) - math.floor((i - 1) * width / #tabs)
+        local active = self.mode == tab[1]
+        local line = strip(scale(23), scale(2), active and BLACK or PAPER)
+        local body = VerticalGroup:new{
+            align = "center", line, spacer(scale(5)),
+            icon(tab[2], scale(23), tab[1] == "wifi" and not self.wifi_on),
+            spacer(scale(4)), text(tab[3], 14, { bold = active, color = active and BLACK or MUTED }),
+        }
+        row[i] = self:_button(tab[1], body, slot, height, PAPER)
+    end
+    return row
+end
+
+function BookGrid:updateItems(notify)
+    if self[1] then self[1]:free() end
+    self.targets = {}
+    self.perpage = self.COLS * self.ROWS
+    self.page_num = math.max(1, math.ceil(#self.item_table / self.perpage))
+    self.page = math.max(1, math.min(self.page or 1, self.page_num))
+
+    local width, height = self.dimen.w, self.dimen.h
+    local heights = { top = scale(27), title = scale(57), meta = scale(34), dock = scale(63), pages = scale(32),
+        tabs = self.mode == "store" and scale(40) or 0 }
+    self.top_gesture_height = heights.top + heights.title
+    local gap = scale(6)
+    local grid_height = height - heights.top - heights.title - heights.meta - heights.dock - heights.pages - heights.tabs - gap - 2
+    local first = (self.page - 1) * self.perpage + 1
+    local last = math.min(#self.item_table, first + self.perpage - 1)
+    self[1] = FrameContainer:new{
+        bordersize = 0, padding = 0, background = WHITE,
+        VerticalGroup:new{
+            align = "center",
+            self:_header(width, heights), spacer(gap),
+            self:_grid(width, grid_height, first), self:_pages(width, heights.pages, first, last),
+            strip(width, 1, DIVIDER), self:_dock(width, heights.dock),
+        },
+    }
+    UIManager:setDirty(self, "ui", self.dimen)
+
+    if notify ~= false and last >= first and self._grid_opts.on_page_changed then
+        local page = self.page
+        UIManager:nextTick(function()
+            if not self._closed and self.page == page and self.item_table[first] then
+                self._grid_opts.on_page_changed(page, first, last, self)
+            end
+        end)
+    end
+end
+
+function BookGrid:init()
+    self.dimen = Screen:getSize()
+    self.mode = self.mode or "shelf"
+    self.item_table = BookGrid.buildEntries(self._grid_opts.books, self._grid_opts)
+    self.ges_events = {
+        ShelfTap = { GestureRange:new{ ges = "tap", range = self.dimen } },
+        ShelfHold = { GestureRange:new{ ges = "hold", range = self.dimen } },
+        Swipe = { GestureRange:new{ ges = "swipe", range = self.dimen } },
+    }
+    self.key_events.Close = { { "Back" } }
+    self:updateItems()
+end
+
+function BookGrid:onSetDimensions(dimen)
+    if not dimen or (dimen.w == self.dimen.w and dimen.h == self.dimen.h) then return end
+    self.dimen.w, self.dimen.h = dimen.w, dimen.h
+    self:updateItems()
+end
+
+function BookGrid:goToPage(page)
+    if page > self.page_num and self.has_more and self._grid_opts.on_more then
+        self._grid_opts.on_more()
+        return true
+    end
+    local target = math.max(1, math.min(page, self.page_num))
+    if target == self.page then return false end
+    self.page = target
+    self:updateItems()
+    return true
+end
+
+function BookGrid:activate(key)
+    if key == "controls" then self:showControlCenter(); return true end
+    if key == "previous" then self:goToPage(self.page - 1); return true end
+    if key == "next" then self:goToPage(self.page + 1); return true end
+    local callback = self._grid_opts["on_" .. key]
+    if callback then callback() end
+    return true
+end
+
+function BookGrid:onShelfTap(_, gesture)
+    for _, target in ipairs(self.targets) do
+        if hit(target.widget, gesture.pos) then return self:activate(target.key) end
+    end
+    for _, row in ipairs(self.layout) do
+        for _, cell in ipairs(row) do
+            if hit(cell.target, gesture.pos) then cell.entry.on_tap(); return true end
+        end
+    end
+    return true
+end
+
+function BookGrid:onShelfHold(_, gesture)
+    for _, row in ipairs(self.layout) do
+        for _, cell in ipairs(row) do
+            if hit(cell.target, gesture.pos) then cell.entry.on_hold(); return true end
+        end
+    end
+    return true
+end
+
+function BookGrid:onSwipe(_, gesture)
+    local direction = gesture.direction
+    if direction == "south" and gesture.pos.y <= self.top_gesture_height then
+        self:showControlCenter()
+    elseif direction == "west" or direction == "north" then
+        self:goToPage(self.page + 1)
+    elseif direction == "east" or direction == "south" then
+        self:goToPage(self.page - 1)
+    end
+    return true
+end
+
+function BookGrid:showControlCenter()
+    local opts = self._grid_opts
+    local ok, panel = pcall(function()
+        return require("unified.ui.control_center").show{
+            on_actions = opts.on_actions, on_settings = opts.on_settings,
+            actions_label = self.mode == "store" and "搜索书城" or nil,
+        }
+    end)
+    if ok then return panel end
+    logger.warn("[unified_ui] cannot open control center:", tostring(panel))
+    return self:activate("actions")
+end
+
+function BookGrid:onClose()
+    if self._grid_opts.on_back then return self:activate("back") end
+    if self._grid_opts.keep_home then return true end
+    UIManager:close(self)
+    return true
+end
+
+function BookGrid:onCloseWidget()
+    self._closed = true
+    if self._grid_opts.on_close then
+        local callback = self._grid_opts.on_close
+        self._grid_opts.on_close = nil
+        callback()
+    end
+end
+
+function BookGrid:setBooks(books, state, reset)
+    self.item_table = BookGrid.buildEntries(books, self._grid_opts)
+    for key, value in pairs(state or {}) do self[key] = value end
+    if reset then self.page = 1 end
+    self:updateItems()
+end
+
+function BookGrid:setWifi(on)
+    if self.wifi_on == on or self._closed then return end
+    self.wifi_on = on
+    self:updateItems(false)
+end
+
+function BookGrid:updateCover(uid, path)
+    if self._closed or not path then return false end
+    local cell = self.visible[uid]
+    if not cell or cell.entry.cover_path == path then return false end
+    cell.entry.cover_path = path
+    cell.entry.book.cover_path = path
+    local old = cell.cover_slot[1]
+    cell.cover_slot[1] = makeCover(cell.entry, self._grid_metrics)
+    if old.dimen then UIManager:setDirty(self, "ui", old.dimen) end
+    old:free()
+    return true
+end
+
+function BookGrid.show(opts)
+    local grid = BookGrid:new{
+        title = opts.title or "PotatoReader", _grid_opts = opts,
+        mode = opts.mode, subtitle = opts.subtitle, meta = opts.meta, empty_text = opts.empty_text,
+        wifi_on = opts.wifi_on, store_tab = opts.store_tab,
+    }
+    UIManager:show(grid)
+    return grid
+end
+
+return BookGrid
