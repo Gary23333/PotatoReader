@@ -225,7 +225,7 @@ function storeSearchDialog() {
   return sheet('搜索西红柿书城', `<form class="search-form" id="store-search-form"><label for="store-search">书名 / 作者 / 分类，留空清除</label><input class="search-input" id="store-search" name="query" value="${escapeHtml(state.storeQuery)}" placeholder="例如：悬疑" data-autofocus><button class="primary-button" type="submit">${icon('search')} 搜索书城</button></form>`, 'input');
 }
 function sourcesDialog() {
-  return sheet('内容源状态', `<div class="source-list"><div class="source-item"><span class="source-icon">西</span><div><strong>西红柿平台</strong><small>${books.length} 本示例藏书 · 支持阅读与缓存</small></div><span class="source-status">已连接</span></div><div class="source-item"><span class="source-icon">XX</span><div><strong>XX 读书</strong><small>通过独立适配器接入统一书架</small></div><span class="source-status">待接入</span></div></div><p class="sheet-copy" style="margin-top:16px">不同来源使用统一书籍模型展示，界面不依赖具体平台字段。</p>`);
+  return sheet('内容源状态', `<div class="source-list"><div class="source-item"><span class="source-icon">西</span><div><strong>西红柿平台</strong><small>${books.length} 本示例藏书 · 支持阅读与缓存</small></div><span class="source-status">已连接</span></div><div class="source-item"><span class="source-icon">XX</span><div><strong>XX 读书</strong><small>在 Kindle 上导入个人书架和书城数据</small></div><span class="source-status">支持导入</span></div></div><p class="sheet-copy" style="margin-top:16px">不同来源使用统一书籍模型展示，界面不依赖具体平台字段。</p>`);
 }
 function readerSettingsDialog() {
   const settings = state.readerSettings;
@@ -296,7 +296,7 @@ function render(options = {}) {
   const previousSheetScroll = options.preserveScroll ? app.querySelector('.sheet')?.scrollTop || 0 : 0;
   const page = state.view === 'reader' ? reader() : state.view === 'chapters' ? chapters() : state.view === 'store' ? store() : library();
   const navigation = ['library', 'store'].includes(state.view) ? dock() : '';
-  app.innerHTML = `<div class="prototype-shell"><aside class="prototype-notes"><span class="prototype-label">本地交互原型</span><h1>一只书架，<br>连接不同故事。</h1><p>为 Kindle 电纸屏设计的统一内容入口。当前展示西红柿示例数据，未来通过适配器接入XX 读书。</p><dl class="prototype-specs"><div><dt>屏幕比例</dt><dd>1072 × 1448</dd></div><div><dt>书架布局</dt><dd>3 列 × 滚动加载</dd></div><div><dt>加载策略</dt><dd>首批 6 本 · 每批 6 本</dd></div><div><dt>缓存档位</dt><dd>10 / 20 / 30 章</dd></div></dl><p class="prototype-hint">${icon('pointer')}<span>上下滚动书架，接近底部自动加载；也可点「加载更多」。所有数据均为演示。</span></p></aside><div class="device-stage"><div class="device"><div class="device-screen">${page}${navigation}${dialog()}</div></div></div></div>`;
+  app.innerHTML = `<div class="prototype-shell"><aside class="prototype-notes"><span class="prototype-label">本地交互原型</span><h1>一只书架，<br>连接不同故事。</h1><p>为 Kindle 电纸屏设计的统一内容入口。当前展示西红柿示例数据，Kindle 版支持导入 XX 读书数据。</p><dl class="prototype-specs"><div><dt>屏幕比例</dt><dd>1072 × 1448</dd></div><div><dt>书架布局</dt><dd>3 列 × 滚动加载</dd></div><div><dt>加载策略</dt><dd>首批 6 本 · 每批 6 本</dd></div><div><dt>缓存档位</dt><dd>10 / 20 / 30 章</dd></div></dl><p class="prototype-hint">${icon('pointer')}<span>上下滚动书架，接近底部自动加载；也可点「加载更多」。所有数据均为演示。</span></p></aside><div class="device-stage"><div class="device"><div class="device-screen">${page}${navigation}${dialog()}</div></div></div></div>`;
   const scroller = app.querySelector('.library-scroll');
   if (scroller) scroller.scrollTop = previousScroll;
   const readerScroller = app.querySelector('.reader-page');

@@ -122,6 +122,24 @@ eq(grid:updateCover("fanqie:1", "/tmp/closed.jpg"), false)
 grid:onCloseWidget()
 eq(closes, 1)
 
+-- 同一网格按书城能力绘制标签和切换入口。
+local sources_selected = 0
+local store = BookGrid.show{
+    mode = "store", store_tab = "featured", books = books,
+    store_tabs = { { key = "featured", label = "为你推荐" } },
+    on_sources = function() sources_selected = sources_selected + 1 end,
+    on_search = function() end,
+}
+local store_targets = {}
+for _, target in ipairs(store.targets) do store_targets[target.key] = true end
+check(store_targets.featured)
+check(store_targets.search)
+check(store_targets.sources)
+check(not store_targets.rank)
+check(not store_targets.category)
+store:activate("sources")
+eq(sources_selected, 1)
+
 local grid_file = assert(io.open(UNIFIED_ROOT .. "/unified/ui/book_grid.lua", "r"))
 local grid_source = grid_file:read("*a")
 grid_file:close()

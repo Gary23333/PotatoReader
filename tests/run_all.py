@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Run all local Lua syntax checks and behavior suites."""
 from pathlib import Path
+import json
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 
 try:
     from lupa import lua51
@@ -35,6 +37,30 @@ def runtime() -> LuaRuntime:
     return lua
 
 
+def install_json(lua):
+    # KOReader supplies "json" on-device. Use Python's parser for the host test.
+    def to_lua(value):
+        if isinstance(value, dict):
+            return lua.table_from({key: to_lua(child) for key, child in value.items()})
+        if isinstance(value, list):
+            return lua.table_from([to_lua(child) for child in value])
+        return value
+
+    def to_python(value):
+        if lua51.lua_type(value) != "table":
+            return value
+        keys = list(value.keys())
+        if keys and all(isinstance(key, int) and 1 <= key <= len(keys) for key in keys):
+            return [to_python(value[index]) for index in range(1, len(keys) + 1)]
+        return {key: to_python(child) for key, child in value.items()}
+
+    lua.execute("""
+        local decode, encode = ...
+        package.preload.json = function() return { decode = decode, encode = encode } end
+    """, lambda payload: to_lua(json.loads(payload)),
+        lambda table: json.dumps(to_python(table), ensure_ascii=False))
+
+
 def main() -> int:
     luajit = os.environ.get("LUAJIT") or shutil.which("luajit")
     if not luajit:
@@ -61,7 +87,14 @@ def main() -> int:
     total = 0
     for spec in sorted(TESTS.glob("*_spec.lua")):
         lua = runtime()
-        lua.execute(spec.read_text(encoding="utf-8"))
+        code = spec.read_text(encoding="utf-8")
+        if spec.name == "weread_spec.lua":
+            install_json(lua)
+            with tempfile.TemporaryDirectory() as directory:
+                lua.globals().TEMP_ROOT = directory
+                lua.execute(code)
+        else:
+            lua.execute(code)
         count = int(lua.globals().ASSERTIONS)
         total += count
         print(f"PASS {spec.name}: {count} assertions")

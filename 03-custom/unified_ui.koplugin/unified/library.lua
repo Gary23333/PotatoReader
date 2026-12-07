@@ -84,6 +84,13 @@ function Library:loadCached()
     return self:allBooks(), self:snapshot()
 end
 
+function Library:clearSource(source_id)
+    self.generation = self.generation + 1
+    self.pending = 0
+    self.by_source[source_id] = nil
+    self.errors[source_id] = nil
+end
+
 function Library:refresh(opts, on_update)
     opts = opts or {}
     self.generation = self.generation + 1
@@ -95,12 +102,6 @@ function Library:refresh(opts, on_update)
         if on_update then on_update(self:allBooks(), self:snapshot()) end
         return false
     end
-    if not self.async or type(self.async.run) ~= "function" then
-        for _, source in ipairs(sources) do self.errors[source.id] = "async_unavailable" end
-        if on_update then on_update(self:allBooks(), self:snapshot()) end
-        return false
-    end
-
     local function finish_one(source, ok, raw, err)
         if generation ~= self.generation then return end
         self.pending = math.max(0, self.pending - 1)
@@ -120,18 +121,28 @@ function Library:refresh(opts, on_update)
         if on_update then on_update(self:allBooks(), self:snapshot()) end
     end
 
+    self.pending = #sources
+    local started = false
     for _, source in ipairs(sources) do
-        self.pending = self.pending + 1
         local work = function() return source:fetchShelf(opts.force_refresh == true) end
         local done = function(ok, raw, err) finish_one(source, ok, raw, err) end
-        local ok, err = pcall(self.async.run, work, done, {
-            poll_interval = 0.3,
-            timeout = 60,
-            tag = "unified_ui_shelf",
-        })
-        if not ok then finish_one(source, false, nil, err) end
+        if source.local_only then
+            started = true
+            local ok, raw, err = pcall(work)
+            done(ok, ok and raw or nil, not ok and raw or err)
+        elseif self.async and type(self.async.run) == "function" then
+            started = true
+            local ok, err = pcall(self.async.run, work, done, {
+                poll_interval = 0.3,
+                timeout = 60,
+                tag = "unified_ui_shelf",
+            })
+            if not ok then done(false, nil, err) end
+        else
+            done(false, nil, "async_unavailable")
+        end
     end
-    return true
+    return started
 end
 
 local SORT_DEFAULT_ASC = {

@@ -131,35 +131,54 @@ function BookGrid:_header(width, heights)
     local heading = VerticalGroup:new{ align = "center", title, spacer(scale(4)), caption }
     local side = scale(65)
     local control = self:_button("controls", icon("drawer", scale(25)), width, heights.top)
+    local right
+    if self.mode ~= "store" then
+        right = self:_button("refresh", icon("refresh", scale(23), self.loading), side, heights.title)
+    elseif self._grid_opts.on_search then
+        right = self:_button("search", text("搜索", 16, { bold = true }), side, heights.title)
+    else
+        right = Widget:new{ dimen = Geom:new{ w = side, h = heights.title } }
+    end
     local title_row = HorizontalGroup:new{
         align = "center",
         self:_button(self.mode == "store" and "back" or "actions",
             self.mode == "store" and text("‹ 返回", 16, { bold = true }) or icon("menu", scale(24)), side, heights.title),
         box(heading, width - 2 * side, heights.title),
-        self:_button(self.mode == "store" and "search" or "refresh",
-            self.mode == "store" and text("搜索", 16, { bold = true }) or icon("refresh", scale(23), self.loading),
-            side, heights.title),
+        right,
     }
 
     local pad = scale(21)
     local meta_label = self.loading and "正在刷新…" or self.meta or ""
-    local mode = text(meta_label, 14, { color = MUTED, width = width - scale(160) })
-    local tools = self.mode == "shelf" and self:_button("sort", text("排序", 14), scale(76), heights.meta)
-        or self.mode == "store" and self:_button("refresh", text("刷新", 14), scale(76), heights.meta)
-        or Widget:new{ dimen = Geom:new{ w = scale(76), h = 1 } }
-    local filler = math.max(0, width - pad - mode:getSize().w - tools:getSize().w)
+    local tools_width = scale(76)
+    local tools
+    if self.mode == "shelf" then
+        tools = self:_button("sort", text("排序", 14), tools_width, heights.meta)
+    elseif self.mode == "store" then
+        tools = HorizontalGroup:new{
+            align = "center", self:_button("refresh", text("刷新", 14), tools_width, heights.meta),
+        }
+        if self._grid_opts.on_sources then
+            local switch_width = scale(85)
+            tools[#tools + 1] = self:_button("sources", text("切换来源", 14), switch_width, heights.meta)
+            tools_width = tools_width + switch_width
+        end
+    else
+        tools = Widget:new{ dimen = Geom:new{ w = tools_width, h = 1 } }
+    end
+    local mode = text(meta_label, 14, { color = MUTED, width = width - pad - tools_width })
+    local filler = math.max(0, width - pad - mode:getSize().w - tools_width)
     local meta_row = HorizontalGroup:new{
         align = "center",
         HorizontalSpan:new{ width = pad }, mode, HorizontalSpan:new{ width = filler }, tools,
     }
     local header = VerticalGroup:new{ align = "center", control, title_row, strip(width, 1, DIVIDER) }
-    if self.mode == "store" then
+    if heights.tabs > 0 then
         local tabs = HorizontalGroup:new{ align = "center" }
-        local options = { {"featured", "精选"}, {"rank", "榜单"}, {"categories", "分类"} }
+        local options = self._grid_opts.store_tabs
         for index, tab in ipairs(options) do
             local slot = math.floor(index * width / #options) - math.floor((index - 1) * width / #options)
-            local active = self.store_tab == tab[1] or (tab[1] == "categories" and self.store_tab == "category")
-            tabs[index] = self:_button(tab[1], text(tab[2], 16, { bold = active }), slot, heights.tabs, active and PAPER)
+            local active = self.store_tab == tab.key
+            tabs[index] = self:_button(tab.key, text(tab.label, 16, { bold = active }), slot, heights.tabs, active and PAPER)
         end
         header[#header + 1] = tabs
     end
@@ -262,7 +281,7 @@ function BookGrid:updateItems(notify)
 
     local width, height = self.dimen.w, self.dimen.h
     local heights = { top = scale(27), title = scale(57), meta = scale(34), dock = scale(63), pages = scale(32),
-        tabs = self.mode == "store" and scale(40) or 0 }
+        tabs = self._grid_opts.store_tabs and #self._grid_opts.store_tabs > 0 and scale(40) or 0 }
     self.top_gesture_height = heights.top + heights.title
     local gap = scale(6)
     local grid_height = height - heights.top - heights.title - heights.meta - heights.dock - heights.pages - heights.tabs - gap - 2
@@ -367,7 +386,7 @@ function BookGrid:showControlCenter()
     local ok, panel = pcall(function()
         return require("unified.ui.control_center").show{
             on_actions = opts.on_actions, on_settings = opts.on_settings,
-            actions_label = self.mode == "store" and "搜索书城" or nil,
+            actions_label = opts.actions_label,
         }
     end)
     if ok then return panel end

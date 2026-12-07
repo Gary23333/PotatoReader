@@ -1,6 +1,6 @@
 # PotatoReader 🥔
 
-给 Kindle 做了一只土豆书架，顺手接上了西红柿平台。土豆负责摆书，西红柿负责供书，Kindle 负责让你把「最后一章」说上三遍。
+给 Kindle 做了一只土豆书架，顺手接上了西红柿平台。土豆负责摆书，西红柿和 XX 读书负责供书目，Kindle 负责让你把「最后一章」说上三遍。
 
 ## 界面截图
 
@@ -16,7 +16,7 @@
 - **西红柿书城** — 有精选、巅峰榜、分类和搜索，点进书籍详情可继续阅读、翻目录，或安排离线缓存。
 - **沉浸阅读** — 默认收起上下栏，上滑呼出阅读栏，下滑打开控制中心。字号、行距和页边距边调边看，调完接着读。
 - **离线缓存** — 可从阅读进度之后缓存 10、20 或 30 章，跳过已经缓存的章节。
-- **XX 读书** — 预留了内容源适配位置，目前待接入。
+- **XX 读书** — 把官方 Skill 取得的个人书架、推荐、搜索结果和目录导入同一套界面。带官方链接的书可用手机扫码打开。
 
 ## 用了什么
 
@@ -24,6 +24,7 @@
 | --- | --- |
 | [KOReader](https://github.com/koreader/koreader) + Lua / LuaJIT | Kindle 上的原生界面、排版、分页和电纸屏刷新 |
 | [西红柿内容插件 v2.16.36](https://github.com/hesan1232/fanqie.koplugin/releases/tag/v2.16.36) | 书城、书架、登录和正文。本项目提供三份兼容修改，完整依赖从上游安装 |
+| [XX 读书官方 Skill](https://github.com/Tencent/WeChatReading/tree/main/skills) | 取得自己的书架、推荐、搜索或目录数据，再保存为 JSON 导入 Kindle |
 | [SimpleUI](https://github.com/doctorhetfield-cmd/simpleui.koplugin) | 控制中心的交互参考，运行 PotatoReader 无需安装它 |
 | Vite + JavaScript + CSS | 浏览器交互原型，使用演示数据 |
 | Python + Lupa + LuaJIT | 本地 Lua 语法检查和行为测试 |
@@ -33,23 +34,53 @@
 | 环境 | 结果 |
 | --- | --- |
 | **Kindle Basic 3**（KOReader 识别为 `KindleBasic3`，600 × 800），**KOReader v2026.07.1**，西红柿插件 **2.16.36** | 2026-12-07 真机验证了自动进书架、最近阅读、真实书城和搜索、书籍详情和目录、续读、滑动手势、排版实时预览及原生全局设置。通过触摸输入、KOReader Inspector 和 SSH 核对结果 |
-| **macOS** | 公开版通过 LuaJIT 语法检查、7 套 Lua 测试共 290 项断言，以及 Vite 生产构建 |
+| **macOS** | 通过 LuaJIT 语法检查、8 套 Lua 测试共 379 项断言、Vite 生产构建和模拟 USB 安装。用演示 JSON 测试了 XX 读书导入、重启恢复、来源切换、本地搜索、目录和清除 |
 
-真机走查覆盖三档缓存参数、缓存任务记录和扫码登录入口。此次走查沿用了已有账号和缓存记录。公开版改名和安装脚本在本地复验，真机记录来自改名前的版本。
+真机走查沿用了已有账号和缓存记录，也覆盖了三档缓存参数、缓存任务记录和扫码登录入口。真机记录来自改名前的西红柿版本，XX 读书导入暂未在 Kindle 上重测。
 
 ## 装到 Kindle
 
-1. 准备一台已安装 KOReader 的 Kindle，并安装上表链接的西红柿内容插件 v2.16.36。退出 KOReader，用 USB 挂载设备。
-2. 备份设备的 `koreader/plugins/fanqie.koplugin`。安装脚本会替换其中的三个 Lua 文件，并写入 PotatoReader 插件与自动启动补丁。
+1. 准备一台已安装 KOReader 的 Kindle。需要接入西红柿时，再安装上表链接的内容插件 v2.16.36。退出 KOReader，用 USB 挂载设备。
+2. 如果装了西红柿内容插件，先备份设备的 `koreader/plugins/fanqie.koplugin`。脚本会给它替换三个 Lua 文件。PotatoReader 插件和自动启动补丁可以单独安装。
 3. 在本仓库根目录运行下面的命令，把路径换成设备的实际挂载点。弹出设备，再启动 KOReader。
 
 ```sh
 ./03-custom/deploy_unified.sh /Volumes/Kindle
 ```
 
-要临时关闭自动进书架，可以在 Kindle 根目录创建空文件 `unified_autostart.off`。重启后仍可从 KOReader 工具菜单打开 **PotatoReader**。内容源需要登录时，从「书架操作 → 内容源状态」打开扫码入口。升级西红柿上游插件可能覆盖这三份文件，请先核对版本兼容性。
+要临时关闭自动进书架，可以在 Kindle 根目录创建空文件 `unified_autostart.off`。重启后仍可从 KOReader 工具菜单打开 **PotatoReader**。西红柿扫码登录位于「书架操作 → 内容源状态」。升级西红柿上游插件可能覆盖这三份文件，请先核对版本兼容性。
 
 想启用自定义息屏图，可以把自己的图片放在 Kindle 根目录的 `screensaver/sleep-cat.png`，再把 `03-custom/patches/2-fanqie-screensaver.lua` 复制到设备的 `koreader/patches/`。补丁首次生效后会保留后续手动设置。
+
+## 导入 XX 读书
+
+1. 用[官方 Skill](https://github.com/Tencent/WeChatReading) 查看自己的书架，请运行 Skill 的助手把 `/shelf/sync` 返回的 `books` 保存为 `weread.json`。只导入书架时，一份形如 `{"books":[...]}` 的 JSON 即可。
+2. 也可在同一份文件里放入个性化推荐、书城搜索和目录。把 `/book/recommend` 的响应放进 `recommendations`，把 `/store/search` 的响应放进 `catalog`。如果已把搜索结果整理成书目，也可以直接放进示例中的 `catalog.books`。目录使用 `/book/chapterinfo` 返回的 `bookId` 和 `chapters`。
+3. 把文件复制到 Kindle 的 USB 根目录。在 PotatoReader 打开「书架操作 → 内容源状态 → 导入 XX 读书数据」，进入文件选择后长按 JSON 并确认。两种来源同时可用时，从底栏「书城」选择要打开的来源。
+
+完整格式示例，书名和编号仅用于演示：
+
+```json
+{
+  "version": 1,
+  "shelf": {
+    "books": [{"bookId": "1", "title": "纸上星河", "author": "示例作者"}]
+  },
+  "recommendations": {
+    "books": [{"bookId": "2", "title": "雾隐山城", "author": "示例作者"}]
+  },
+  "catalog": {
+    "books": [{"bookId": "3", "title": "春日来信", "author": "示例作者"}]
+  },
+  "chapters": [
+    {"bookId": "1", "chapters": [{"chapterUid": 1, "title": "序章", "level": 1}]}
+  ]
+}
+```
+
+可将官方响应里的 `intro`、`category`、`readUpdateTime`、`finishReading`、`readerLink` 或 `deepLink` 一起保存。文件只需要书籍元数据。账号授权留在官方 Skill 一侧，导入不需要 API Key。最新数据通过再次导入更新，旧数据也可从同一菜单清除。
+
+XX 读书书城展示已导入的推荐，搜索覆盖导入的全部书目。目录可浏览，正文通过官方 HTTPS 链接扫码后在手机上阅读。这一版使用封面占位，暂不提供在线搜全站、正文下载或进度回传。
 
 ## 没有 Kindle 也能摸摸土豆
 

@@ -52,6 +52,33 @@ package.preload["unified.sources.fanqie"] = function() return {
 } end
 package.loaded["unified.sources.fanqie"] = nil
 
+local second = {
+    id = "weread", name = "XX 读书", local_only = true,
+    configure_when_unavailable = true, ready_label = "已导入",
+    login_label = "导入 XX 读书书架与书城",
+    store_tabs = { "featured", "search" },
+    store_labels = { featured = "为你推荐" },
+    search_title = "搜索已导入书籍",
+    store_empty_text = "尚无推荐快照，可搜索已导入书籍",
+    book = { id = "snapshot", title = "导入图书", last_read_at = 40 },
+}
+function second:isAvailable() return self.configured == true end
+second.accountReady = second.isAvailable
+function second:login(on_change) self.on_change = on_change end
+function second:fetchShelf() return { self.book } end
+function second:fetchStore(tab, options)
+    self.last_tab, self.last_query = tab, options.query
+    if tab == "featured" then return { books = {} } end
+    return { books = { Models.book(self, self.book) } }
+end
+function second:readingLink(book) return book.book_id == "snapshot" end
+function second:showReadingLink(book) self.opened_link = book.book_id end
+function second:hasChapters(book) return book.book_id == "snapshot" end
+function second:fetchChapters()
+    return { entries = { Models.chapter(self, { id = "chapter", title = "导入目录条目" }, 1) } }
+end
+package.preload["unified.sources.weread"] = function() return { new = function() return second end } end
+
 local Grid = {}
 function Grid.show(opts)
     local view = { opts = opts, cover_updates = {}, set_count = 0 }
@@ -62,7 +89,11 @@ function Grid.show(opts)
         end
     end
     rebuild(opts.books or {})
-    function view:setBooks(books) self.set_count = self.set_count + 1; rebuild(books) end
+    function view:setBooks(books, state)
+        self.set_count = self.set_count + 1
+        self.state = state
+        rebuild(books)
+    end
     function view:updateCover(uid, path)
         self.cover_updates[uid] = path
         return true
@@ -109,6 +140,8 @@ check(dispatcher_actions.unified_ui_bookshelf ~= nil)
 eq(menu.widget, ui)
 eq(ui:_findFanqie(), ui.ui.fanqie)
 eq(ui.registry:list(false)[1].id, "fanqie")
+eq(ui.registry:list(false)[2].id, "weread")
+eq(ui:_findFanqie({ { name = "filemanagerweread", showBookshelf = function() end } }), nil)
 
 local menu_items = {}
 ui:addToMainMenu(menu_items)
@@ -129,6 +162,9 @@ view.opts.on_store()
 eq(source.store_opened, "featured")
 eq(ui.view, view)
 eq(ui.store.view.item_table[1].book.title, "书城作品")
+check(ui.store.view.opts.on_category)
+ui.store.view.opts.on_rank()
+eq(source.store_opened, "rank")
 ui.store.view.opts.on_back()
 eq(ui.store, nil)
 
@@ -193,6 +229,93 @@ eq(last_shown.rows[1].subtitle, "2 本藏书")
 ui:showActions()
 ui._dialog.rows[5].callback()
 eq(source.store_opened, "featured")
+
+-- 导入来源复用书架、最近阅读、来源选择、书城、详情和只读目录。
+ui.store:close()
+ui:showSources()
+eq(last_shown.rows[2].hint, "未配置")
+eq(last_shown.rows[3].label, "导入 XX 读书书架与书城")
+last_shown.rows[3].callback()
+eq(ui._dialog, nil)
+second.configured = true
+second.on_change()
+eq(#ui.library:allBooks(), 3)
+ui:setMode("recent")
+eq(ui.view.item_table[1].uid, "weread:snapshot")
+ui:setMode("shelf")
+ui:showSources()
+eq(last_shown.rows[2].hint, "已导入")
+ui:showStore()
+eq(last_shown.title, "选择书城")
+eq(last_shown.rows[1].label, "西红柿")
+eq(last_shown.rows[2].label, "XX 读书")
+last_shown.rows[2].callback()
+local second_store = ui.store
+eq(second_store.source, second)
+eq(second_store.view.opts.store_tabs[1].label, "为你推荐")
+eq(#second_store.view.opts.store_tabs, 1)
+eq(second_store.view.opts.on_rank, nil)
+eq(second_store.view.opts.on_category, nil)
+eq(second_store.view.state.empty_text, second.store_empty_text)
+second_store.view.opts.on_search()
+eq(last_shown.title, "搜索已导入书籍")
+last_shown.input = " 导入 "
+last_shown.buttons[1][2].callback()
+eq(second.last_tab, "search")
+eq(second.last_query, "导入")
+eq(second_store.view.item_table[1].uid, "weread:snapshot")
+second_store.view.opts.on_select(second_store.view.item_table[1].book)
+eq(ui._detail.hero.title, "导入图书")
+eq(#ui._detail.rows, 2)
+eq(ui._detail.rows[1].label, "手机扫码打开")
+ui._detail.rows[1].callback()
+eq(second.opened_link, "snapshot")
+ui._detail.rows[2].callback()
+eq(ui._chapters.rows[1].label, "导入目录条目")
+eq(ui._chapters.rows[1].callback, nil)
+ui:_closeDialog("_chapters")
+ui:_closeDialog("_detail")
+local metadata_only = Models.book(second, { id = "metadata", title = "仅有元数据" })
+eq(#ui:showBook(metadata_only).rows, 0)
+ui:_closeDialog("_detail")
+second_store.view.opts.on_sources()
+check(last_shown.rows[2].active)
+last_shown.rows[1].callback()
+eq(ui.store.source, source)
+check(second_store.closed)
+
+-- 正在刷新另一个来源时，配置变化让旧一轮结果失效。
+local jobs = {}
+ui.library.async = { run = function(_, done) jobs[#jobs + 1] = done end }
+ui:refresh(true)
+eq(ui.library.pending, 1)
+local outdated = jobs[1]
+second.book = { id = "replacement", title = "替换书架内容" }
+second.on_change()
+eq(ui.store, nil)
+eq(ui.library.by_source.weread[1].uid, "weread:replacement")
+outdated(true, { { id = "outdated", title = "过期书架" } })
+eq(ui.library.by_source.fanqie[1].uid, "fanqie:b")
+jobs[2](true, source.fetched)
+eq(ui.library.pending, 0)
+second.book = { id = "snapshot", title = "导入图书" }
+
+-- 无西红柿或其异步模块时，已导入的书架、书城和只读目录仍可打开。
+function source:isAvailable() return false end
+ui.library.async = nil
+ui:open()
+eq(#ui.view.item_table, 1)
+eq(ui.view.item_table[1].uid, "weread:snapshot")
+ui:showStore()
+eq(ui.store.source, second)
+eq(ui.store.view.opts.on_sources, nil)
+ui:showChapters(ui.view.item_table[1].book)
+eq(ui._chapters.rows[1].label, "导入目录条目")
+second.configured = false
+second.on_change()
+eq(#ui.view.item_table, 0)
+eq(ui.store, nil)
+eq(ui._chapters, nil)
 
 -- 主模块不直接访问西红柿业务模块。
 local main_file = assert(io.open(UNIFIED_ROOT .. "/main.lua", "r"))

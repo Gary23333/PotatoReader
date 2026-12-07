@@ -12,13 +12,13 @@ FANQIE_SRC="$ROOT/01-fanqie-plugin/fanqie.koplugin"
 FANQIE_DST="$PLUGINS/fanqie.koplugin"
 
 [ -d "$PLUGINS" ] || { echo "找不到 $PLUGINS，请先挂载已越狱的 Kindle。" >&2; exit 1; }
-[ -d "$FANQIE_DST" ] || { echo "设备尚未安装 fanqie.koplugin。" >&2; exit 1; }
-[ -d "$FANQIE_SRC" ] || { echo "本地西红柿插件源码缺失。" >&2; exit 1; }
-
 echo "部署统一书架到：$DEV"
-cp "$FANQIE_SRC/main.lua" "$FANQIE_DST/main.lua"
-cp "$FANQIE_SRC/fanqie/bookshelf.lua" "$FANQIE_DST/fanqie/bookshelf.lua"
-cp "$FANQIE_SRC/fanqie/download.lua" "$FANQIE_DST/fanqie/download.lua"
+if [ -d "$FANQIE_DST" ]; then
+    [ -d "$FANQIE_SRC" ] || { echo "本地西红柿兼容文件缺失。" >&2; exit 1; }
+    cp "$FANQIE_SRC/main.lua" "$FANQIE_DST/main.lua"
+    cp "$FANQIE_SRC/fanqie/bookshelf.lua" "$FANQIE_DST/fanqie/bookshelf.lua"
+    cp "$FANQIE_SRC/fanqie/download.lua" "$FANQIE_DST/fanqie/download.lua"
+fi
 rm -rf "$PLUGINS/unified_ui.koplugin"
 cp -R "$SRC/unified_ui.koplugin" "$PLUGINS/unified_ui.koplugin"
 # Kindle 的 FAT 分区会生成 AppleDouble 文件，不能留在插件目录。

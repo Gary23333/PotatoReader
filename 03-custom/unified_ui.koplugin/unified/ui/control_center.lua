@@ -116,7 +116,7 @@ function Panel:init()
     local width = self.dimen.w
     local padding = size(20)
     local inner = width - 2 * padding
-    local count = 3 + (Device:canSuspend() and 1 or 0) + (self.on_settings and 1 or 0)
+    local count = 2 + (self.on_actions and 1 or 0) + (Device:canSuspend() and 1 or 0) + (self.on_settings and 1 or 0)
     local slot_width = math.floor(inner / count)
     local tile_size = math.min(size(58), slot_width - size(6))
 
@@ -138,7 +138,9 @@ function Panel:init()
             NetworkMgr:toggleWifiOn(nil, false, true)
         end
     end }, slot_width, tile_size)
-    self:_addAction(row, { icon = "library", text = self.actions_label or "书架操作", callback = self.on_actions }, slot_width, tile_size)
+    if self.on_actions then
+        self:_addAction(row, { icon = "library", text = self.actions_label or "书架操作", callback = self.on_actions }, slot_width, tile_size)
+    end
     if self.on_settings then
         self:_addAction(row, { icon = "settings", text = "全局设置", callback = self.on_settings }, slot_width, tile_size)
     end

@@ -12,6 +12,7 @@ local Library = require("unified.library")
 local CacheService = require("unified.cache_service")
 local Models = require("unified.models")
 local FanqieSource = require("unified.sources.fanqie")
+local WeReadSource = require("unified.sources.weread")
 
 local UnifiedUI = WidgetContainer:new{
     name = "unified_ui",
@@ -37,9 +38,10 @@ function UnifiedUI:_setup()
     local ok, source_or_err = pcall(function()
         local source = FanqieSource.new(function() return self:_findFanqie() end)
         assert(self.registry:register(source))
-        return source
     end)
     if not ok then logger.warn("[unified_ui] source setup failed: ", tostring(source_or_err)) end
+    local added, err = pcall(function() assert(self.registry:register(WeReadSource.new())) end)
+    if not added then logger.warn("[unified_ui] source setup failed: ", tostring(err)) end
 end
 
 function UnifiedUI:init()
@@ -66,10 +68,9 @@ end
 --- 判定一个对象是不是西红柿插件实例。
 --- 🔴 不能用 name == "fanqie"：FileManager:registerModule 会把插件改名成
 ---    "filemanager" .. name（即 "filemanagerfanqie"），ReaderUI 侧行为也可能不同。
----    所以按「有没有西红柿的能力」来判断，name 只作辅助。
+---    get_shelf 是西红柿适配层的入口，其他插件可能也提供 showBookshelf。
 local function isFanqiePlugin(obj)
     if type(obj) ~= "table" then return false end
-    if type(obj.showBookshelf) == "function" then return true end
     if type(obj.get_shelf) == "function" then return true end
     local n = obj.name
     return n == "fanqie" or n == "filemanagerfanqie"
@@ -146,7 +147,12 @@ function UnifiedUI:onSetDimensions()
     if self.reader and self.reader.header then self.reader:resize() end
 end
 
-function UnifiedUI:runSource(tag, work, done)
+function UnifiedUI:runSource(tag, work, done, source)
+    if source and source.local_only then
+        local ok, result, err = pcall(work)
+        if ok then done(true, result, err) else done(false, nil, result) end
+        return
+    end
     local async = self.library.async
     if not async then done(false, nil, "内容源暂不可用"); return end
     local ok, err = pcall(async.run, work, done, { poll_interval = 0.2, timeout = 45, tag = tag })
@@ -218,15 +224,35 @@ function UnifiedUI:setMode(mode)
     self:_render(true, self.library:snapshot().loading)
 end
 
-function UnifiedUI:showStore(source)
-    if not source then
-        for _, candidate in ipairs(self.registry:list(true)) do
-            if type(candidate.fetchStore) == "function" then source = candidate; break end
-        end
+function UnifiedUI:storeSources()
+    local sources = {}
+    for _, source in ipairs(self.registry:list(true)) do
+        if type(source.fetchStore) == "function" then sources[#sources + 1] = source end
     end
-    if not source then self:_showInfo("书城暂不可用"); return end
+    return sources
+end
+
+function UnifiedUI:showStore(source)
+    local sources = self:storeSources()
+    if not source and #sources > 1 then
+        local rows = {}
+        for _, candidate in ipairs(sources) do
+            rows[#rows + 1] = {
+                label = candidate.name,
+                active = self.store and self.store.source == candidate,
+                callback = function() self:showStore(candidate) end,
+            }
+        end
+        return self:_page("_dialog", { title = "选择书城", rows = rows })
+    end
+    source = source or sources[1]
+    if not source then self:_showInfo("书城暂不可用，请先配置内容源"); return end
     self:_closeDialog("_dialog")
-    if not self.store then return require("unified.store").show(self, source) end
+    if self.store then
+        if self.store.source == source then return self.store end
+        self.store:close()
+    end
+    return require("unified.store").show(self, source, #sources > 1)
 end
 
 function UnifiedUI:onNetworkConnected()
@@ -299,7 +325,7 @@ function UnifiedUI:refresh(force_refresh)
                 local _, message = next(status.errors)
                 self:_showInfo("书架刷新失败：" .. tostring(message))
             elseif #self.registry:list(true) == 0 then
-                self:_showInfo("未找到可用的内容源，请先启用西红柿插件")
+                self:_showInfo("未找到可用的内容源，请在书架操作中配置内容源")
             end
         end
     end)
@@ -317,9 +343,14 @@ function UnifiedUI:showActions()
         { label = "排序方式", callback = after_close(function() self:showSort() end) },
         { label = "刷新书架", callback = after_close(function() self:refresh(true) end) },
         { label = "内容源状态", callback = after_close(function() self:showSources() end) },
-        { label = "西红柿书城", callback = after_close(function() self:showStore() end) },
-        { label = "缓存任务", callback = after_close(function() self:showDownloadJobs() end) },
+        { label = "书城", callback = after_close(function() self:showStore() end) },
     }
+    for _, source in ipairs(self.registry:list(true)) do
+        if type(source.downloadJobs) == "function" then
+            rows[#rows + 1] = { label = "缓存任务", callback = after_close(function() self:showDownloadJobs() end) }
+            break
+        end
+    end
     return self:_page("_dialog", { title = "书架操作", subtitle = "PotatoReader", rows = rows })
 end
 
@@ -372,18 +403,33 @@ function UnifiedUI:showSearch()
     dialog:onShowKeyboard()
 end
 
+function UnifiedUI:_onSourceChanged(source)
+    self:_closeDialog("_chapters")
+    self:_closeDialog("_detail")
+    if self.store then self.store:close() end
+    self.library:clearSource(source.id)
+    if self.view then self.view.cover_generation = (self.view.cover_generation or 0) + 1 end
+    self:_render(true)
+    if self.view then self:refresh(true) end
+end
+
 function UnifiedUI:showSources()
     local rows = {}
     for _, source in ipairs(self.registry:list(false)) do
         local available = type(source.isAvailable) ~= "function" or source:isAvailable()
+        local configurable = source.configure_when_unavailable
+        local ready = source.accountReady and source:accountReady()
+        local status = available and "已连接" or "不可用"
+        if configurable then status = ready and (source.ready_label or "已配置") or "未配置" end
         local books = self.library.by_source[source.id] or {}
-        local current = source
-        rows[#rows + 1] = { label = source.name, hint = available and "已连接" or "不可用",
-            subtitle = string.format("%d 本藏书", #books) }
-        if available and current.login and current.accountReady then
+        rows[#rows + 1] = { label = source.name, hint = status, subtitle = string.format("%d 本藏书", #books) }
+        if (available or configurable) and source.login and source.accountReady then
             rows[#rows + 1] = {
-                label = "西红柿扫码登录", hint = current:accountReady() and "已配置" or "未配置",
-                callback = function() current:login() end,
+                label = source.login_label or (source.name .. "扫码登录"), hint = ready and (source.ready_label or "已配置") or "未配置",
+                callback = function()
+                    if configurable then self:_closeDialog("_dialog") end
+                    source:login(function() self:_onSourceChanged(source) end)
+                end,
             }
         end
     end
@@ -402,19 +448,32 @@ function UnifiedUI:showBook(book, in_store)
         local ok, info = pcall(source.coverInfo, source, book)
         if ok and info and info.cached then book.cover_path = info.path end
     end
-    local rows = {{
-        label = (book.read_chapters > 0 or book.progress > 0) and "继续阅读" or "开始阅读",
-        primary = true,
-        callback = function()
-            local ok, err = source:openBook(book)
-            if not ok then self:_showInfo("无法打开书籍：" .. tostring(err)) end
-        end,
-    }, {
-        label = "章节目录", callback = function() self:showChapters(book) end,
-    }, {
-        label = "离线缓存", hint = string.format("%d 章", book.cache_count),
-        callback = function() self:showCacheOptions(book) end,
-    }}
+    local rows = {}
+    if type(source.openBook) == "function" then
+        rows[#rows + 1] = {
+            label = (book.read_chapters > 0 or book.progress > 0) and "继续阅读" or "开始阅读",
+            primary = true,
+            callback = function()
+                local ok, err = source:openBook(book)
+                if not ok then self:_showInfo("无法打开书籍：" .. tostring(err)) end
+            end,
+        }
+    elseif type(source.readingLink) == "function" and type(source.showReadingLink) == "function"
+            and source:readingLink(book) then
+        rows[#rows + 1] = {
+            label = "手机扫码打开", primary = true,
+            callback = function() source:showReadingLink(book) end,
+        }
+    end
+    if type(source.fetchChapters) == "function" and (not source.hasChapters or source:hasChapters(book)) then
+        rows[#rows + 1] = { label = "章节目录", callback = function() self:showChapters(book) end }
+    end
+    if type(source.cacheBook) == "function" then
+        rows[#rows + 1] = {
+            label = "离线缓存", hint = string.format("%d 章", book.cache_count),
+            callback = function() self:showCacheOptions(book) end,
+        }
+    end
     if in_store and type(source.addToShelf) == "function" then
         rows[#rows + 1] = { label = "加入书架", callback = function()
             source:addToShelf(book, function(ok)
@@ -452,21 +511,24 @@ function UnifiedUI:showChapters(book)
                 local entry = chapter
                 local active = tostring(book.current_chapter_id) == entry.chapter_id
                 if active then current = row end
-                rows[#rows + 1] = {
+                local item = {
                     label = entry.title, active = active,
                     hint = active and "当前章节" or entry.cached and "已缓存" or nil,
-                    callback = function()
+                }
+                if type(source.openChapter) == "function" then
+                    item.callback = function()
                         local opened, message = source:openChapter(book, result.chapters, entry.index)
                         if opened then self:_closeDialog("_chapters"); self:_closeDialog("_detail")
                         else self:_showInfo("无法打开章节：" .. tostring(message)) end
-                    end,
-                }
+                    end
+                end
+                rows[#rows + 1] = item
             end
             page.subtitle = book.title .. " · " .. tostring(#rows) .. " 章"
             page.empty_text = "未获取到章节"
             page:update(rows, 1)
             if current then page:update(nil, math.ceil(current / page.per_page)) end
-        end)
+        end, source)
     return page
 end
 

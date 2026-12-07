@@ -97,6 +97,7 @@ function Models.progressText(book)
     end
     local progress = number(book.progress, 0)
     if progress > 0 then return string.format("已读 %d%%", math.floor(progress * 100 + 0.5)) end
+    if number(book.last_read_at, 0) > 0 then return "有阅读记录" end
     return "尚未阅读"
 end
 
