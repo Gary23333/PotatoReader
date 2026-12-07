@@ -2,6 +2,14 @@
 
 给 Kindle 做了一只土豆书架，顺手接上了西红柿平台。土豆负责摆书，西红柿负责供书，Kindle 负责让你把「最后一章」说上三遍。
 
+## 界面截图
+
+以下是公开版浏览器原型的截图，使用演示数据。
+
+| PotatoReader 书架 | 西红柿书城 | 沉浸阅读 |
+| --- | --- | --- |
+| ![PotatoReader 六宫格书架](docs/screenshots/bookshelf.png) | ![西红柿书城热门阅读榜](docs/screenshots/store.png) | ![收起上下栏的沉浸阅读界面](docs/screenshots/reader.png) |
+
 ## 这颗土豆能做什么
 
 - **书架和最近阅读** — 封面每屏六本，书架支持搜索和刷新。网络掉线时还能看上次缓存的书架。
