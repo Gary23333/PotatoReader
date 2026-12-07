@@ -3,6 +3,9 @@ local Models = require("unified.models")
 
 local FanqieSource = {}
 FanqieSource.__index = FanqieSource
+FanqieSource.welcome_label = "西红柿小说"
+FanqieSource.welcome_hint = "扫码登录"
+FanqieSource.unavailable_hint = "请先安装并启用西红柿内容插件"
 
 function FanqieSource.new(resolver)
     assert(type(resolver) == "function")
@@ -180,11 +183,72 @@ function FanqieSource:accountReady()
     return plugin and plugin.settings and plugin.settings:is_cookie_configured() or false
 end
 
-function FanqieSource:login()
+local function protectQrLogin(login)
+    local UIManager = require("ui/uimanager")
+    local InfoMessage = require("ui/widget/infomessage")
+    local _ = require("gettext")
+    local begin = login._begin
+    local expired = _("二维码已过期")
+    local renewed = false
+
+    function login:toast(text)
+        UIManager:show(InfoMessage:new{ text = tostring(text), timeout = 2, toast = true, modal = false })
+    end
+
+    function login:show_retry(message)
+        if message == expired and not renewed then
+            renewed = true
+            self:_begin()
+            return
+        end
+        self:cancel()
+        local hint = message == expired and _("二维码已过期，请重新扫码") or _("扫码未完成，请重试")
+        self:toast(hint)
+    end
+
+    function login:_begin()
+        begin(self)
+        local generation = self.generation
+        UIManager:scheduleIn(25, function()
+            if self.generation == generation and not self.dialog and not self.login_completed then
+                self:show_retry(_("获取二维码超时"))
+            end
+        end)
+        UIManager:scheduleIn(120, function()
+            if self.generation == generation and self.dialog and not self.login_completed then
+                self:show_retry(expired)
+            end
+        end)
+    end
+end
+
+function FanqieSource:login(on_change)
     local plugin = self:getPlugin()
-    if not plugin or not plugin.client then return end
+    if not plugin or not plugin.client or not plugin.settings then return false, self.unavailable_hint end
     local QRLogin = require("fanqie.qrlogin")
-    QRLogin:new(plugin.client, plugin.settings, plugin):start()
+    local login = QRLogin:new(plugin.client, plugin.settings, plugin)
+    local finish = login._finish_login_success
+    -- 2.16.36 的扫码组件没有完成事件。在本次会话保存登录态后再通知书架。
+    if on_change and finish then
+        function login:_finish_login_success(generation)
+            if generation ~= self.generation then return end
+            if not self.jar or not self.jar.sessionid or self.jar.sessionid == "" then
+                self:show_retry("登录尚未完成，请重新扫码")
+                return
+            end
+            finish(self, generation)
+            if self.login_completed and self.settings:is_cookie_configured() then on_change() end
+        end
+    end
+    if login.manages_expiry then
+        -- 新版扫码模块负责计时与清理，避免再挂一组旧版定时器。
+        login.renew_once = true
+        login.qr_timeout = 120
+    elseif login._begin and login.show_retry then
+        protectQrLogin(login)
+    end
+    login:start()
+    return true
 end
 
 function FanqieSource:downloadJobs()

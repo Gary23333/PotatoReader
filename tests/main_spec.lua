@@ -1,5 +1,11 @@
 local UIManager = install_common_stubs()
 local Models = require("unified.models")
+local settings = {}
+G_reader_settings = {
+    readSetting = function(_, key) return settings[key] end,
+    saveSetting = function(_, key, value) settings[key] = value end,
+    flush = function() settings.flushed = true end,
+}
 
 local WidgetContainer = widget_class()
 local ButtonDialog = widget_class()
@@ -22,9 +28,11 @@ local source = {
     id = "fanqie", name = "西红柿",
     cached = { { id = "cached", title = "缓存书", read_timestamp = 10 } },
     fetched = { { id = "b", title = "乙书", read_timestamp = 20 }, { id = "a", title = "甲书", read_timestamp = 30 } },
-    saved = 0,
+    saved = 0, configured = true, welcome_hint = "扫码登录", welcome_label = "西红柿小说",
 }
-function source:isAvailable() return true end
+function source:isAvailable() return self.installed ~= false end
+function source:accountReady() return self:isAvailable() and self.configured end
+function source:login(on_change) self.on_change = on_change end
 function source:getCachedShelf() return self.cached end
 function source:fetchShelf() return self.fetched end
 function source:saveShelfSnapshot() self.saved = self.saved + 1 end
@@ -56,6 +64,7 @@ local second = {
     id = "weread", name = "XX 读书", local_only = true,
     configure_when_unavailable = true, ready_label = "已导入",
     login_label = "导入 XX 读书书架与书城",
+    welcome_hint = "官方授权", welcome_label = "XX 读书",
     store_tabs = { "featured", "search" },
     store_labels = { featured = "为你推荐" },
     search_title = "搜索已导入书籍",
@@ -65,6 +74,9 @@ local second = {
 function second:isAvailable() return self.configured == true end
 second.accountReady = second.isAvailable
 function second:login(on_change) self.on_change = on_change end
+function second:showAuthorization(on_close)
+    self.authorization_opened, self.authorization_closed = true, on_close
+end
 function second:fetchShelf() return { self.book } end
 function second:fetchStore(tab, options)
     self.last_tab, self.last_query = tab, options.query
@@ -233,9 +245,9 @@ eq(source.store_opened, "featured")
 -- 导入来源复用书架、最近阅读、来源选择、书城、详情和只读目录。
 ui.store:close()
 ui:showSources()
-eq(last_shown.rows[2].hint, "未配置")
-eq(last_shown.rows[3].label, "导入 XX 读书书架与书城")
-last_shown.rows[3].callback()
+eq(last_shown.rows[3].hint, "未配置")
+eq(last_shown.rows[4].label, "导入 XX 读书书架与书城")
+last_shown.rows[4].callback()
 eq(ui._dialog, nil)
 second.configured = true
 second.on_change()
@@ -244,7 +256,7 @@ ui:setMode("recent")
 eq(ui.view.item_table[1].uid, "weread:snapshot")
 ui:setMode("shelf")
 ui:showSources()
-eq(last_shown.rows[2].hint, "已导入")
+eq(last_shown.rows[3].hint, "已导入")
 ui:showStore()
 eq(last_shown.title, "选择书城")
 eq(last_shown.rows[1].label, "西红柿")
@@ -301,7 +313,7 @@ eq(ui.library.pending, 0)
 second.book = { id = "snapshot", title = "导入图书" }
 
 -- 无西红柿或其异步模块时，已导入的书架、书城和只读目录仍可打开。
-function source:isAvailable() return false end
+source.installed = false
 ui.library.async = nil
 ui:open()
 eq(#ui.view.item_table, 1)
@@ -322,3 +334,70 @@ local main_file = assert(io.open(UNIFIED_ROOT .. "/main.lua", "r"))
 local main_source = main_file:read("*a")
 main_file:close()
 check(not main_source:find('require("fanqie.', 1, true))
+
+-- 第一次引导可以连续配置两个来源。只有明确进入书架后才结束引导。
+source.installed, source.configured, second.configured = true, false, false
+ui.library.async = async
+local welcome = ui:open()
+eq(welcome.title, "PotatoReader")
+eq(welcome.layout, "welcome")
+eq(ui.view, nil)
+eq(#welcome.rows, 3)
+eq(welcome.rows[1].label, "西红柿小说")
+eq(welcome.rows[2].label, "XX 读书")
+eq(settings.potatoreader_welcome_active, true)
+eq(welcome.rows[3].label, "跳过")
+
+source.installed = false
+welcome.rows[1].callback()
+eq(ui._welcome, welcome)
+eq(last_shown.text, "内容源暂不可用")
+
+source.installed = true
+welcome.rows[1].callback()
+check(source.on_change)
+eq(ui.view, nil)
+source.configured = true
+source.on_change()
+eq(ui._welcome, welcome)
+eq(welcome.rows[1].hint, "已登录")
+eq(welcome.rows[1].callback, nil)
+eq(welcome.rows[3].label, "进入书架")
+eq(ui.view, nil)
+welcome = ui:open()
+eq(ui._welcome, welcome)
+eq(welcome.rows[1].hint, "已登录")
+
+local previous_import = second.on_change
+welcome.rows[2].callback()
+check(second.authorization_opened)
+eq(second.on_change, previous_import)
+second.authorization_closed()
+eq(ui._welcome, welcome)
+eq(welcome.rows[2].hint, "导入书架")
+welcome.rows[2].callback()
+check(second.on_change ~= previous_import)
+second.configured = true
+second.on_change()
+eq(welcome.rows[1].hint, "已登录")
+eq(welcome.rows[2].hint, "已导入")
+eq(ui.view, nil)
+welcome.rows[3].callback()
+eq(ui._welcome, nil)
+eq(#ui.view.item_table, 3)
+eq(settings.potatoreader_welcome_skipped, true)
+eq(settings.flushed, true)
+check(ui:open().opts)
+
+-- 旧设备已经有凭据，且从未进入引导，继续直接打开书架。
+settings = {}
+check(ui:open().opts)
+eq(settings.potatoreader_welcome_active, nil)
+eq(ui._welcome, nil)
+
+source.configured, second.configured = false, false
+welcome = ui:open()
+welcome.rows[3].callback()
+check(ui.view)
+eq(settings.potatoreader_welcome_skipped, true)
+check(ui:open().opts)

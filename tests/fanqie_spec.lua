@@ -207,3 +207,84 @@ main_file:close()
 contains(main_source, '"getCachedShelf"')
 contains(main_source, '"saveShelfSnapshot"')
 contains(main_source, "Download.executeNext(self_ref, book, chapters, opts.cache_count)")
+
+-- 扫码会话只有在真实会话字段保存之后才通知书架。
+local qr_login
+package.preload["fanqie.qrlogin"] = function() return {
+    new = function(_, _, settings)
+        qr_login = { generation = 1, jar = {}, settings = settings }
+        function qr_login:start() self.started = true end
+        function qr_login:show_retry() self.retry = true end
+        function qr_login:_finish_login_success()
+            self.settings.ready = true
+            self.login_completed = true
+        end
+        return qr_login
+    end,
+} end
+local auth_settings = { is_cookie_configured = function(self) return self.ready end }
+local provider = require("unified.sources.fanqie").new(function()
+    return { name = "fanqie", client = {}, settings = auth_settings }
+end)
+local changed = 0
+check(provider:login(function() changed = changed + 1 end))
+check(qr_login.started)
+qr_login:_finish_login_success(0)
+eq(changed, 0)
+qr_login:_finish_login_success(1)
+check(qr_login.retry)
+eq(changed, 0)
+qr_login.jar.sessionid = "fixture"
+qr_login:_finish_login_success(1)
+eq(changed, 1)
+
+-- 轮询停止时换码，第二次超时解除模态层并给出短提示。
+local timers = {}
+package.preload["ui/widget/infomessage"] = function() return widget_class() end
+function UIManager:scheduleIn(delay, callback)
+    timers[#timers + 1] = { delay = delay, callback = callback }
+end
+package.loaded["fanqie.qrlogin"] = nil
+package.preload["fanqie.qrlogin"] = function() return {
+    new = function(_, _, _, plugin)
+        qr_login = { generation = 0, plugin = plugin, attempts = 0 }
+        function qr_login:cancel()
+            self.generation = self.generation + 1
+            self.dialog = nil
+            self.plugin:closeBusy()
+        end
+        function qr_login:_begin()
+            self:cancel()
+            self.attempts = self.attempts + 1
+            self.dialog = {}
+        end
+        function qr_login:start() self:_begin() end
+        function qr_login:show_retry() error("native retry dialog should not be shown") end
+        return qr_login
+    end,
+} end
+local auth_plugin = { name = "fanqie", client = {}, settings = {} }
+function auth_plugin:closeBusy() self.busy_closed = true end
+provider = require("unified.sources.fanqie").new(function() return auth_plugin end)
+check(provider:login())
+eq(timers[1].delay, 25)
+eq(timers[2].delay, 120)
+timers[2].callback()
+eq(qr_login.attempts, 2)
+check(auth_plugin.busy_closed)
+timers[1].callback()
+eq(qr_login.retry, nil)
+timers[4].callback()
+eq(last_shown.text, "二维码已过期，请重新扫码")
+eq(last_shown.timeout, 2)
+eq(qr_login.dialog, nil)
+check(provider:login())
+qr_login.dialog = nil
+timers[5].callback()
+eq(last_shown.text, "扫码未完成，请重试")
+eq(last_shown.timeout, 2)
+eq(qr_login.attempts, 1)
+
+qr_login:toast("登录成功")
+eq(last_shown.text, "登录成功")
+eq(last_shown.timeout, 2)

@@ -11,6 +11,10 @@ WeRead.store_title = "XX 读书 · 书城"
 WeRead.search_title = "搜索已导入书籍"
 WeRead.store_empty_text = "暂无推荐，可搜索已导入书籍"
 WeRead.configure_when_unavailable = true
+WeRead.welcome_label = "XX 读书"
+WeRead.welcome_hint = "官方授权"
+
+local AUTHORIZATION_URL = "https://weread.qq.com/r/weread-skills"
 WeRead.login_label = "导入 XX 读书数据"
 WeRead.ready_label = "已导入"
 
@@ -266,12 +270,23 @@ function WeRead:readingLink(book)
     return official_link(book.raw.readerLink) or official_link(book.raw.deepLink)
 end
 
-function WeRead:showReadingLink(book)
-    local link = self:readingLink(book)
-    if not link then return end
+local function showQr(link, dismiss_callback)
+    local Screen = require("device").screen
     local UIManager = require("ui/uimanager")
     local QRMessage = require("ui/widget/qrmessage")
-    UIManager:show(QRMessage:new{ text = link })
+    local size = math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * 0.70)
+    UIManager:show(QRMessage:new{
+        text = link, width = size, height = size, dismiss_callback = dismiss_callback,
+    })
+end
+
+function WeRead:showReadingLink(book)
+    local link = self:readingLink(book)
+    if link then showQr(link) end
+end
+
+function WeRead:showAuthorization(on_close)
+    showQr(AUTHORIZATION_URL, on_close)
 end
 
 function WeRead:login(on_change)
@@ -279,12 +294,16 @@ function WeRead:login(on_change)
     local Page = require("unified.ui.page")
     local InfoMessage = require("ui/widget/infomessage")
     local function finish(ok, err, message)
-        UIManager:show(InfoMessage:new{ text = ok and message or err, timeout = 3 })
         if ok and on_change then on_change() end
+        UIManager:show(InfoMessage:new{ text = ok and message or err, timeout = 3 })
     end
 
     local page
     local rows = {{
+        label = "手机扫码打开官方授权页",
+        subtitle = "在官方页面登录并获取 API Key",
+        callback = function() self:showAuthorization() end,
+    }, {
         label = "选取 JSON 文件",
         subtitle = "长按选择从官方 Skill 保存的 JSON",
         callback = function()
@@ -318,7 +337,12 @@ function WeRead:login(on_change)
             end,
         }
     end
-    page = Page.show{ title = "导入 XX 读书数据", rows = rows }
+    page = Page.show{
+        title = "连接 XX 读书",
+        subtitle = "用官方 Skill 取得书架 JSON，再导入 PotatoReader",
+        rows = rows,
+    }
+    return true
 end
 
 return WeRead

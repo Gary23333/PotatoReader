@@ -23,7 +23,7 @@
 | 组件 | 用途 |
 | --- | --- |
 | [KOReader](https://github.com/koreader/koreader) + Lua / LuaJIT | Kindle 上的原生界面、排版、分页和电纸屏刷新 |
-| [西红柿内容插件 v2.16.36](https://github.com/hesan1232/fanqie.koplugin/releases/tag/v2.16.36) | 书城、书架、登录和正文。本项目提供三份兼容修改，完整依赖从上游安装 |
+| [西红柿内容插件 v2.16.36](https://github.com/hesan1232/fanqie.koplugin/releases/tag/v2.16.36) | 书城、书架、登录和正文。本项目提供四份兼容修改，完整依赖从上游安装 |
 | [XX 读书官方 Skill](https://github.com/Tencent/WeChatReading/tree/main/skills) | 取得自己的书架、推荐、搜索或目录数据，再保存为 JSON 导入 Kindle |
 | [SimpleUI](https://github.com/doctorhetfield-cmd/simpleui.koplugin) | 控制中心的交互参考，运行 PotatoReader 无需安装它 |
 | Vite + JavaScript + CSS | 浏览器交互原型，使用演示数据 |
@@ -34,9 +34,11 @@
 | 环境 | 结果 |
 | --- | --- |
 | **Kindle Basic 3**（KOReader 识别为 `KindleBasic3`，600 × 800），**KOReader v2026.07.1**，西红柿插件 **2.16.36** | 2026-12-07 真机验证了自动进书架、最近阅读、真实书城和搜索、书籍详情和目录、续读、滑动手势、排版实时预览及原生全局设置。通过触摸输入、KOReader Inspector 和 SSH 核对结果 |
-| **macOS** | 通过 LuaJIT 语法检查、8 套 Lua 测试共 379 项断言、Vite 生产构建和模拟 USB 安装。用演示 JSON 测试了 XX 读书导入、重启恢复、来源切换、本地搜索、目录和清除 |
+| **同一台 Kindle，2026-12-08** | 升级后核对 32 个文件，重启 KOReader 自动回到原书架。让西红柿二维码自然过期两次，确认第一次自动换码，第二次自动收起，随后能打开 XX 读书导入页、西红柿书城和最近阅读，再返回书架 |
+| **macOS（Lupa / Lua 5.1）和 Kindle（LuaJIT）** | 两边各通过 9 套测试、536 项断言。覆盖首次引导、扫码超时和取消、旧请求回调、书架、书城、阅读和排版。XX 读书用演示 JSON 验证导入、重新加载、本地搜索、目录和清除 |
+| **macOS** | 通过 LuaJIT 语法检查、Vite 生产构建和 Chrome 界面走查。模拟 USB 安装覆盖已装和未装西红柿插件两种情况，都测试了重复安装 |
 
-真机走查沿用了已有账号和缓存记录，也覆盖了三档缓存参数、缓存任务记录和扫码登录入口。真机记录来自改名前的西红柿版本，XX 读书导入暂未在 Kindle 上重测。
+真机沿用已有账号。测试时让二维码自己过期，没有重新绑定账号。XX 读书的导入测试使用独立临时目录，未使用个人书单或 API Key。
 
 ## 从 Kindle 原系统到 KOReader
 
@@ -55,22 +57,25 @@ KOReader 是从 Kindle 原系统里启动的阅读器。退出 KOReader 后会�
 ## 安装 PotatoReader
 
 1. 准备一台已安装 KOReader 的 Kindle。需要接入西红柿时，再安装上表链接的内容插件 v2.16.36。退出 KOReader，用 USB 挂载设备。
-2. 如果装了西红柿内容插件，先备份设备的 `koreader/plugins/fanqie.koplugin`。脚本会给它替换三个 Lua 文件。PotatoReader 插件和自动启动补丁可以单独安装。
+2. 如果装了西红柿内容插件，先备份设备的 `koreader/plugins/fanqie.koplugin`。脚本会给它替换四个 Lua 文件。PotatoReader 插件和自动启动补丁可以单独安装。
 3. 在本仓库根目录运行下面的命令，把路径换成设备的实际挂载点。弹出设备，再启动 KOReader。
 
 ```sh
 ./03-custom/deploy_unified.sh /Volumes/Kindle
 ```
 
-要临时关闭自动进书架，可以在 Kindle 根目录创建空文件 `unified_autostart.off`。重启后仍可从 KOReader 工具菜单打开 **PotatoReader**。西红柿扫码登录位于「书架操作 → 内容源状态」。升级西红柿上游插件可能覆盖这三份文件，请先核对版本兼容性。
+要临时关闭自动进书架，可以在 Kindle 根目录创建空文件 `unified_autostart.off`。重启后仍可从 KOReader 工具菜单打开 **PotatoReader**。首次打开时可以从欢迎页连接西红柿或 XX 读书，也可以选择「跳过」。首次引导里可以接着配置两个来源，再点「进入书架」。已完成引导的设备直接进入书架。之后也可以从「书架操作 → 内容源状态」管理来源。升级西红柿上游插件可能覆盖这四份文件，请先核对版本兼容性。
+
+从 PotatoReader 扫码登录西红柿时，二维码首次过期会自动换一张。再次过期会收起二维码，短暂提示后即可重新点选登录。息屏时不会自动换码。
 
 想启用自定义息屏图，可以把自己的图片放在 Kindle 根目录的 `screensaver/sleep-cat.png`，再把 `03-custom/patches/2-fanqie-screensaver.lua` 复制到设备的 `koreader/patches/`。补丁首次生效后会保留后续手动设置。
 
 ## 导入 XX 读书
 
-1. 用[官方 Skill](https://github.com/Tencent/WeChatReading) 查看自己的书架，请运行 Skill 的助手把 `/shelf/sync` 返回的 `books` 保存为 `weread.json`。只导入书架时，一份形如 `{"books":[...]}` 的 JSON 即可。
-2. 也可在同一份文件里放入个性化推荐、书城搜索和目录。把 `/book/recommend` 的响应放进 `recommendations`，把 `/store/search` 的响应放进 `catalog`。如果已把搜索结果整理成书目，也可以直接放进示例中的 `catalog.books`。目录使用 `/book/chapterinfo` 返回的 `bookId` 和 `chapters`。
-3. 把文件复制到 Kindle 的 USB 根目录。在 PotatoReader 打开「书架操作 → 内容源状态 → 导入 XX 读书数据」，进入文件选择后长按 JSON 并确认。两种来源同时可用时，从底栏「书城」选择要打开的来源。
+1. 从欢迎页的书源入口，用手机扫描二维码打开官方授权页。登录后，把 API Key 配置到[官方 Skill](https://github.com/Tencent/WeChatReading) 中。
+2. 用[官方 Skill](https://github.com/Tencent/WeChatReading) 查看自己的书架，请运行 Skill 的助手把 `/shelf/sync` 返回的 `books` 保存为 `weread.json`。只导入书架时，一份形如 `{"books":[...]}` 的 JSON 即可。
+3. 也可在同一份文件里放入个性化推荐、书城搜索和目录。把 `/book/recommend` 的响应放进 `recommendations`，把 `/store/search` 的响应放进 `catalog`。如果已把搜索结果整理成书目，也可以直接放进示例中的 `catalog.books`。目录使用 `/book/chapterinfo` 返回的 `bookId` 和 `chapters`。
+4. 把文件复制到 Kindle 的 USB 根目录。关闭授权二维码后，可在欢迎页再次点该入口导入书架。也可以在「书架操作 → 内容源状态 → 导入 XX 读书数据」中进行，长按 JSON 文件并确认。两种来源同时可用时，从底栏「书城」选择要打开的来源。
 
 完整格式示例，书名和编号仅用于演示：
 
@@ -113,4 +118,4 @@ python3 tests/run_all.py
 
 ## 许可证
 
-PotatoReader 以 [GPL-3.0-only](LICENSE) 发布。西红柿适配所用的三份 Lua 文件基于 [hesan1232 的上游插件](https://github.com/hesan1232/fanqie.koplugin)，保留其 GPL-3.0 许可。KOReader 和其他独立依赖各自使用上游许可证。
+PotatoReader 以 [GPL-3.0-only](LICENSE) 发布。西红柿适配所用的四份 Lua 文件基于 [hesan1232 的上游插件](https://github.com/hesan1232/fanqie.koplugin)，保留其 GPL-3.0 许可。KOReader 和其他独立依赖各自使用上游许可证。

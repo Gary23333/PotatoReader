@@ -17,6 +17,7 @@ if [ -d "$FANQIE_DST" ]; then
     [ -d "$FANQIE_SRC" ] || { echo "本地西红柿兼容文件缺失。" >&2; exit 1; }
     cp "$FANQIE_SRC/main.lua" "$FANQIE_DST/main.lua"
     cp "$FANQIE_SRC/fanqie/bookshelf.lua" "$FANQIE_DST/fanqie/bookshelf.lua"
+    cp "$FANQIE_SRC/fanqie/qrlogin.lua" "$FANQIE_DST/fanqie/qrlogin.lua"
     cp "$FANQIE_SRC/fanqie/download.lua" "$FANQIE_DST/fanqie/download.lua"
 fi
 rm -rf "$PLUGINS/unified_ui.koplugin"

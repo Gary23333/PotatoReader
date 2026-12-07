@@ -90,3 +90,43 @@ check(not source:isAvailable())
 check(not Source.new(settings):isAvailable())
 check(source:clearSnapshot())
 os.remove(input)
+
+-- 二维码仅指向官方授权页，扫码后仍可走本地导入。
+local UIManager = install_common_stubs()
+package.preload["device"] = function() return {
+    screen = { getWidth = function() return 600 end, getHeight = function() return 800 end },
+} end
+package.preload["ui/widget/qrmessage"] = function() return widget_class() end
+package.preload["ui/widget/infomessage"] = function() return widget_class() end
+local import_page
+package.preload["unified.ui.page"] = function() return {
+    show = function(opts)
+        function opts:onClose() self.closed = true end
+        import_page = opts
+        UIManager:show(opts)
+        return opts
+    end,
+} end
+local authorization_closed = false
+source:showAuthorization(function() authorization_closed = true end)
+eq(last_shown.text, "https://weread.qq.com/r/weread-skills")
+last_shown.dismiss_callback()
+check(authorization_closed)
+eq(last_shown.width, 420)
+eq(last_shown.height, 420)
+check(source:login())
+eq(import_page.title, "连接 XX 读书")
+eq(import_page.rows[2].label, "选取 JSON 文件")
+import_page.rows[1].callback()
+eq(last_shown.text, "https://weread.qq.com/r/weread-skills")
+
+package.preload["ui/widget/pathchooser"] = function() return widget_class() end
+write([[{"books":[{"bookId":"13","title":"首次同步"}]}]])
+local imported
+check(source:login(function() imported = source:fetchShelf()[1].title end))
+import_page.rows[2].callback()
+check(import_page.closed)
+check(last_shown.file_filter("shelf.json"))
+last_shown.onConfirm(input)
+eq(imported, "首次同步")
+eq(Source.new(settings):fetchShelf()[1].title, "首次同步")

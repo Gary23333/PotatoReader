@@ -19,6 +19,7 @@ local VerticalSpan = require("ui/widget/verticalspan")
 local Widget = require("ui/widget/widget")
 
 local Screen = Device.screen
+local ICON_DIR = debug.getinfo(1, "S").source:match("^@(.*)/page%.lua$") .. "/icons"
 local WHITE, BLACK = Blitbuffer.COLOR_WHITE, Blitbuffer.COLOR_BLACK
 local GRAY, PAPER = Blitbuffer.COLOR_GRAY_5, Blitbuffer.COLOR_GRAY_E
 
@@ -134,11 +135,63 @@ function Page:_row(row, w, h)
     return self:_target(row.disabled ~= true and row.callback, frame(content, w, h, row.active and PAPER))
 end
 
+function Page:_welcome(w, h)
+    local compact = h < scale(530)
+    local width = math.min(w - 2 * scale(28), scale(492))
+    local icon_size = scale(compact and 30 or 43)
+    local badge_size = scale(compact and 46 or 68)
+    local badge = FrameContainer:new{
+        padding = 0, bordersize = 0, radius = math.floor(badge_size / 2), background = PAPER,
+        CenterContainer:new{
+            dimen = Geom:new{ w = badge_size, h = badge_size },
+            ImageWidget:new{ file = ICON_DIR .. "/library.svg", width = icon_size, height = icon_size, alpha = true },
+        },
+    }
+    local stack = VerticalGroup:new{
+        align = "center",
+        badge, gap(compact and 8 or 18),
+        label(self.title, compact and 33 or 42, width, false, true),
+        gap(compact and 18 or 32),
+    }
+    for _, row in ipairs(self.rows) do
+        if row.secondary then
+            stack[#stack + 1] = gap(compact and 4 or 12)
+            stack[#stack + 1] = self:_target(row.callback,
+                frame(label(row.label, 17, width, true, true), width, scale(compact and 38 or 48)))
+        else
+            local height, pad = scale(compact and 56 or 66), scale(21)
+            local hint_width = scale(92)
+            local text_width = width - 2 * pad - hint_width - 2
+            local content = HorizontalGroup:new{
+                align = "center",
+                HorizontalSpan:new{ width = pad },
+                frame(label(row.label, 25, text_width, false, true), text_width, height, nil, true),
+                frame(label(row.hint, 16, hint_width, true), hint_width, height),
+                HorizontalSpan:new{ width = pad },
+            }
+            local card = FrameContainer:new{
+                padding = 0, bordersize = 1, color = Blitbuffer.COLOR_GRAY_C,
+                radius = scale(11), background = WHITE,
+                content,
+            }
+            stack[#stack + 1] = self:_target(row.callback, card)
+            stack[#stack + 1] = gap(compact and 8 or 13)
+        end
+    end
+    self[1] = frame(stack, w, h, WHITE)
+end
+
 function Page:update(rows, page)
     if rows then self.rows = rows end
     if self[1] then self[1]:free() end
     self.targets = {}
     local w, h = self.dimen.w, self.dimen.h
+    if self.layout == "welcome" then
+        self.page, self.pages = 1, 1
+        self:_welcome(w, h)
+        UIManager:setDirty(self, "ui", self.dimen)
+        return
+    end
     local header, header_h = self:_header(w)
     local stack = VerticalGroup:new{ align = "center", header, line(w) }
     local body_h = h - header_h - 1 - scale(49)

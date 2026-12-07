@@ -18,6 +18,13 @@ local UnifiedUI = WidgetContainer:new{
     name = "unified_ui",
 }
 
+local WELCOME_SKIPPED = "potatoreader_welcome_skipped"
+local WELCOME_ACTIVE = "potatoreader_welcome_active"
+
+local function welcomeAuthorizationKey(source)
+    return "potatoreader_welcome_authorization_" .. source.id
+end
+
 local SORTS = {
     { key = "recent", label = "最近阅读" },
     { key = "added", label = "加入顺序" },
@@ -111,7 +118,7 @@ function UnifiedUI:_closeDialog(field)
 end
 
 function UnifiedUI:close()
-    for _, field in ipairs({ "_reader_settings", "_download_jobs", "_cache", "_chapters", "_detail" }) do
+    for _, field in ipairs({ "_welcome", "_reader_settings", "_download_jobs", "_cache", "_chapters", "_detail" }) do
         self:_closeDialog(field)
     end
     if self.store then self.store:close() end
@@ -284,9 +291,54 @@ function UnifiedUI:showGlobalSettings()
     return menu:onShowMenu(2)
 end
 
+function UnifiedUI:showWelcome()
+    if G_reader_settings:readSetting(WELCOME_SKIPPED) then return end
+    local active = G_reader_settings:readSetting(WELCOME_ACTIVE)
+    local rows, connected = {}, false
+    for _, source in ipairs(self.registry:list(false)) do
+        local ready = source.accountReady and source:accountReady()
+        connected = connected or ready
+        if source.login and source.welcome_hint then
+            local hint = source.welcome_hint
+            local callback
+            if ready then
+                hint = source.ready_label or "已登录"
+            else
+                if source.showAuthorization and G_reader_settings:readSetting(welcomeAuthorizationKey(source)) then
+                    hint = "导入书架"
+                end
+                callback = function() self:_loginSource(source, self._welcome) end
+            end
+            rows[#rows + 1] = { label = source.welcome_label or source.name, hint = hint, callback = callback }
+        end
+    end
+    if not active then
+        if connected then return end
+        G_reader_settings:saveSetting(WELCOME_ACTIVE, true)
+        G_reader_settings:flush()
+    end
+
+    rows[#rows + 1] = { label = connected and "进入书架" or "跳过", secondary = true, callback = function()
+        G_reader_settings:saveSetting(WELCOME_SKIPPED, true)
+        G_reader_settings:flush()
+        self:open()
+    end }
+    if self._welcome then
+        self._welcome:update(rows, 1)
+        return self._welcome
+    end
+    return self:_page("_welcome", {
+        title = "PotatoReader",
+        layout = "welcome",
+        rows = rows,
+    })
+end
+
 function UnifiedUI:open()
     self:_setup()
     self:close()
+    local welcome = self:showWelcome()
+    if welcome then return welcome end
     local cached = self.library:loadCached()
     local BookGrid = require("unified.ui.book_grid")
     local self_ref = self
@@ -413,13 +465,39 @@ function UnifiedUI:_onSourceChanged(source)
     if self.view then self:refresh(true) end
 end
 
+function UnifiedUI:_loginSource(source, welcome)
+    if not source.configure_when_unavailable and source.isAvailable and not source:isAvailable() then
+        self:_showInfo(source.unavailable_hint or "内容源暂不可用")
+        return
+    end
+    local authorization_key = welcome and source.showAuthorization and welcomeAuthorizationKey(source)
+    local authorize = authorization_key and not G_reader_settings:readSetting(authorization_key)
+    local action = authorize and source.showAuthorization or source.login
+    local ok, started, err = pcall(action, source, function()
+        if authorize then
+            G_reader_settings:saveSetting(authorization_key, true)
+            G_reader_settings:flush()
+        end
+        UIManager:nextTick(function()
+            if welcome and self._welcome == welcome then
+                self:showWelcome()
+            elseif self.view then
+                self:_onSourceChanged(source)
+            end
+        end)
+    end)
+    if not ok or started == false then
+        self:_showInfo(err or "暂时无法打开内容源设置")
+    end
+end
+
 function UnifiedUI:showSources()
     local rows = {}
     for _, source in ipairs(self.registry:list(false)) do
         local available = type(source.isAvailable) ~= "function" or source:isAvailable()
         local configurable = source.configure_when_unavailable
         local ready = source.accountReady and source:accountReady()
-        local status = available and "已连接" or "不可用"
+        local status = available and (source.accountReady and not ready and "未登录" or "已连接") or "不可用"
         if configurable then status = ready and (source.ready_label or "已配置") or "未配置" end
         local books = self.library.by_source[source.id] or {}
         rows[#rows + 1] = { label = source.name, hint = status, subtitle = string.format("%d 本藏书", #books) }
@@ -428,7 +506,7 @@ function UnifiedUI:showSources()
                 label = source.login_label or (source.name .. "扫码登录"), hint = ready and (source.ready_label or "已配置") or "未配置",
                 callback = function()
                     if configurable then self:_closeDialog("_dialog") end
-                    source:login(function() self:_onSourceChanged(source) end)
+                    self:_loginSource(source)
                 end,
             }
         end
