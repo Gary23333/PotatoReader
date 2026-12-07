@@ -38,7 +38,21 @@
 
 真机走查沿用了已有账号和缓存记录，也覆盖了三档缓存参数、缓存任务记录和扫码登录入口。真机记录来自改名前的西红柿版本，XX 读书导入暂未在 Kindle 上重测。
 
-## 装到 Kindle
+## 从 Kindle 原系统到 KOReader
+
+> **安装前提：Kindle 必须已越狱。** 请先确认机型和固件版本，并完成对应的越狱后设置，再安装 KOReader 和 PotatoReader。
+
+KOReader 是从 Kindle 原系统里启动的阅读器。退出 KOReader 后会回到 Kindle 界面。已经能打开 KOReader 的话，可以直接跳到[安装 PotatoReader](#安装-potatoreader)。
+
+1. **确认机型和固件。** 在 Kindle 的「设置 → 设备选项 → 设备信息」查看型号和固件版本。先用 USB 备份自己放进去的书和文档。
+2. **准备第三方应用启动环境。** KOReader 的 Kindle 版要求设备已越狱，并完成对应的后续设置。可用的方式取决于机型和当前固件。 [KOReader 官方 Kindle 安装指南](https://github.com/koreader/koreader/wiki/Installation-on-Kindle-devices)
+3. **安装 KOReader。** 已有 Kindle Package Manager（KPM）时，在 Kindle 搜索栏执行 `;kpm install koreader`。也可以用电脑下载适配设备的 Kindle ZIP，将解压出的 `koreader/` 和 `extensions/` 放到 Kindle 的 USB 根目录，再按设备已有的启动环境选择书库启动器、KUALA 或 KUAL。 [官方发行包](https://github.com/koreader/koreader/releases) · [官方安装方式](https://github.com/koreader/koreader/wiki/Installation-on-Kindle-devices#installation)
+4. **第一次启动。** 安全弹出 Kindle，从原系统书库打开 `KOReader Launcher`。如果使用 KUALA 或 KUAL，就从它的菜单选「KOReader → Start KOReader」。进入 KOReader 文件管理器后，可以先打开一本本地 EPUB 测试翻页。 [KOReader 官方使用手册](https://koreader.rocks/user_guide/)
+5. **再装 PotatoReader。** 退出 KOReader、重新连接 USB，按下一节安装。确认 USB 根目录能看到 `koreader/plugins/`，这是安装脚本要写入的位置。
+
+我们真机走的是 **Kindle 书库 → KOReader Launcher → KOReader v2026.07.1** 这条路线。 [实测版本的发行页](https://github.com/koreader/koreader/releases/tag/v2026.07.1)
+
+## 安装 PotatoReader
 
 1. 准备一台已安装 KOReader 的 Kindle。需要接入西红柿时，再安装上表链接的内容插件 v2.16.36。退出 KOReader，用 USB 挂载设备。
 2. 如果装了西红柿内容插件，先备份设备的 `koreader/plugins/fanqie.koplugin`。脚本会给它替换三个 Lua 文件。PotatoReader 插件和自动启动补丁可以单独安装。
