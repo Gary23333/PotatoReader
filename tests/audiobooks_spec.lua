@@ -206,6 +206,10 @@ local controller = {
 local page = require("unified.ui.audiobooks").show(controller)
 eq(page.title, "有声书")
 eq(page.rows[4].hint, "关闭")
+eq(page.rows[5].label, "纯朗读")
+function controller:showPlainTTS() self.opened_tts = true end
+page.rows[5].callback()
+check(controller.opened_tts)
 page.rows[4].callback()
 eq(controller._audiobook_settings.title, "有声书预加载")
 controller._audiobook_settings.rows[2].callback()

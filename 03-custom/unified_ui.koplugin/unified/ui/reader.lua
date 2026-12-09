@@ -96,6 +96,18 @@ function Reader:_build()
             self.controller:showChapters(self.session.book)
         end },
         { "排版", function() self.controller:showReaderSettings(self) end },
+        { "有声书", function()
+            self:setBarsVisible(false)
+            self.controller:showAudiobooks(self.session.book)
+        end },
+        { "纯朗读", function()
+            self:setBarsVisible(false)
+            self.controller:showPlainTTS()
+        end },
+        { "边看边听", function()
+            self:setBarsVisible(false)
+            self.controller:showPlainTTS(nil,{follow=true})
+        end },
     }
     for i, option in ipairs(items) do
         local width = math.floor(i * w / #items) - math.floor((i - 1) * w / #items)
@@ -139,6 +151,8 @@ function Reader:showControls()
     return require("unified.ui.control_center").show{
         on_actions = function() controller:showReaderSettings(self) end,
         actions_label = "阅读设置",
+        on_audiobooks = function() controller:showAudiobooks(self.session.book) end,
+        on_bluetooth = function() controller:showBluetooth() end,
         on_settings = function() controller:showGlobalSettings() end,
         on_exit = function() controller:confirmExitToKindle() end,
     }

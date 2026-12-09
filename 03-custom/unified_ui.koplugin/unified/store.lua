@@ -152,6 +152,7 @@ function Store.show(controller, source, can_switch_source)
     opts.on_back = function() self:close() end
     opts.on_settings = function() controller:showGlobalSettings() end
     opts.on_audiobooks = function() controller:showAudiobooks() end
+    opts.on_bluetooth = function() controller:showBluetooth() end
     opts.on_exit = function() controller:confirmExitToKindle() end
     opts.on_refresh = function() self:load() end
     if supported.search then

@@ -396,6 +396,7 @@ function BookGrid:showControlCenter()
     local ok, panel = pcall(function()
         return require("unified.ui.control_center").show{
             on_actions = opts.on_actions, on_settings = opts.on_settings,
+            on_bluetooth = opts.on_bluetooth, on_audiobooks = opts.on_audiobooks,
             on_exit = opts.on_exit,
             actions_label = opts.actions_label,
         }

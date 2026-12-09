@@ -88,7 +88,7 @@ def main() -> int:
     for spec in sorted(TESTS.glob("*_spec.lua")):
         lua = runtime()
         code = spec.read_text(encoding="utf-8")
-        if spec.name in {"audiobooks_spec.lua", "weread_spec.lua"}:
+        if spec.name in {"audiobooks_spec.lua", "weread_spec.lua", "mimo_tts_spec.lua", "fanqie_spec.lua"}:
             install_json(lua)
             with tempfile.TemporaryDirectory() as directory:
                 lua.globals().TEMP_ROOT = directory

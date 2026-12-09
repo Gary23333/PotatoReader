@@ -1,4 +1,6 @@
 const icons = {
+  headphones: '<path d="M3 16v-4a9 9 0 0 1 18 0v4"/><rect x="3" y="12" width="5" height="8" rx="2"/><rect x="16" y="12" width="5" height="8" rx="2"/>',
+  bluetooth: '<path d="M6.5 6.5 17.5 17.5 12 22V2l5.5 4.5-11 11"/>',
   menu: '<path d="M5 7h14M5 12h14M5 17h14"/>',
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/>',
   back: '<path d="m15 18-6-6 6-6"/>',
@@ -109,6 +111,7 @@ function dock() {
     ['dock-store', 'store', 'store', '书城'],
     ['dock-library', 'library', 'book', '书架'],
     ['dock-recent', 'recent', 'clock', '最近'],
+    ['audio-home', 'audio', 'headphones', '有声书'],
     ['dock-wifi', 'wifi', 'wifi', state.wifiOn === false ? 'WiFi 关' : 'WiFi'],
   ];
   return `<nav class="bottom-dock" aria-label="快捷导航">${items.map(([action, key, glyph, label]) => `<button class="dock-item ${current === key ? 'is-current' : ''}" data-action="${action}" aria-pressed="${current === key}">${icon(glyph)}<span>${label}</span></button>`).join('')}</nav>`;
@@ -184,7 +187,7 @@ function reader() {
   }).join('');
   const topBar = showTop ? `<header class="reader-topbar"><button class="icon-button" data-action="back-context" aria-label="返回书架">${icon('back')}</button><div><strong>${escapeHtml(book.title)}</strong><small>西红柿 · 第 ${chapter} 章</small></div><button class="icon-button" data-action="reader-settings" aria-label="阅读控制中心">${icon('settings')}</button></header>` : '';
   const turnZones = settings.turn === 'tap' ? `<button class="turn-zone turn-prev" data-action="reader-prev" aria-label="上一章">${icon('chevronLeft')}</button><button class="turn-zone turn-next" data-action="reader-next" aria-label="下一章">${icon('chevronRight')}</button>` : '';
-  const bottomBar = showBottom ? `<footer class="reader-bottom"><div class="reader-progress"><span>第 ${chapter} 章</span><div class="reader-progress-track" aria-label="阅读进度 ${progressPercent}%"><i style="width:${progressPercent}%"></i></div><span>${progressPercent}%</span></div><div class="reader-actions">${shortcutButtons}<button data-action="reader-settings">${icon('settings')} 控制中心</button></div><p>${turnHint}</p></footer>` : '';
+  const bottomBar = showBottom ? `<footer class="reader-bottom"><div class="reader-progress"><span>第 ${chapter} 章</span><div class="reader-progress-track" aria-label="阅读进度 ${progressPercent}%"><i style="width:${progressPercent}%"></i></div><span>${progressPercent}%</span></div><div class="reader-actions">${shortcutButtons}<button data-action="audio-home">${icon("headphones")} 有声书</button><button data-action="audio-open" data-value="shelf">边看边听</button><button data-action="audio-open" data-value="voice">纯朗读</button><button data-action="reader-settings">${icon('settings')} 控制中心</button></div><p>${turnHint}</p></footer>` : '';
   return `<section class="reader-view reader-theme-${settings.background}" style="--reader-font-size:${settings.fontSize}px;--reader-line-height:${settings.lineHeight};--reader-margin:${settings.margin}px;--reader-dim:${(100 - settings.brightness) / 200}">${topBar}<div class="reader-body"><article class="reader-page" data-action="reader-toggle" tabindex="0" aria-label="阅读正文，点按隐藏或显示控制栏"><div class="reader-kicker">阅读界面原型</div><h3>第 ${chapter} 章　雾中来信</h3><p>天色将明未明，远处的钟声穿过长街，在潮湿的石板路上留下很轻的回响。他合上手中的信，抬头看向雾深处。</p><p>那里似乎有人站了很久。衣角被风掀起，又缓缓落下。没有招呼，也没有解释，仿佛这次重逢早已写在某个无人知晓的约定里。</p><p>他向前走了一步。城市仍在沉睡，而新的故事已经开始了。</p><p class="reader-note">正文为演示内容 · 实际阅读继续调用西红柿插件</p></article>${turnZones}</div>${bottomBar}</section>`;
 }
 function chapters() {
@@ -200,6 +203,7 @@ function menuDialog() {
     ['refresh', '刷新书架', '重新获取最新书架'],
     ['sort-open', '排序方式', `${sortLabels[state.sort]} · ${state.asc ? '正序' : '倒序'}`],
     ['search-open', '搜索书架', state.query || '书名 / 作者 / 内容源'],
+    ['audio-home', '有声书', '播放 / 纯朗读 / 蓝牙连接'],
     ['sources-open', '内容源状态', '西红柿已连接'],
     ['reader-settings', '全局阅读设置', '亮度 / 排版 / 控制中心 · 所有书籍共用'],
     ['store', '西红柿书城', '精选 / 榜单 / 分类'],
@@ -208,7 +212,7 @@ function menuDialog() {
 }
 function detailDialog() {
   const book = selectedBook();
-  return sheet('书籍详情', `<div class="book-detail-head"><div class="detail-cover">${escapeHtml(book.title)}</div><div><h3>${escapeHtml(book.title)}</h3><p class="detail-author">${escapeHtml(book.author)} · 著</p><p class="detail-progress">${book.category} · ${progress(book)}</p><p class="detail-source">西红柿 · 已缓存 ${book.cached} 章</p></div></div><button class="primary-button" data-action="read">${icon('book')} ${book.read ? '继续阅读' : '开始阅读'}</button><div class="secondary-actions"><button class="secondary-button" data-action="cache-open">离线缓存</button><button class="secondary-button" data-action="chapters">章节目录</button></div>`);
+  return sheet('书籍详情', `<div class="book-detail-head"><div class="detail-cover">${escapeHtml(book.title)}</div><div><h3>${escapeHtml(book.title)}</h3><p class="detail-author">${escapeHtml(book.author)} · 著</p><p class="detail-progress">${book.category} · ${progress(book)}</p><p class="detail-source">西红柿 · 已缓存 ${book.cached} 章</p></div></div><button class="primary-button" data-action="read">${icon('book')} ${book.read ? '继续阅读' : '开始阅读'}</button><button class="action-row" data-action="audio-open" data-value="generate">生成有声书<small>选章生成 · MiMo</small></button><button class="action-row" data-action="audio-home">听这本书<small>有声书与纯朗读</small></button><div class="secondary-actions"><button class="secondary-button" data-action="cache-open">离线缓存</button><button class="secondary-button" data-action="chapters">章节目录</button></div>`);
 }
 function cacheDialog() {
   const book = selectedBook();
@@ -246,7 +250,176 @@ function readerSettingsDialog() {
   const closingNote = isReader ? '调整即时生效并保存在当前浏览器。点按正文可隐藏或唤出控制栏。' : '调整会自动保存，并同步应用到所有书籍的阅读控制中心。';
   return sheet(title, `${scope}${brightness}${fontSize}${controls}<div class="reader-setting"><span class="reader-setting-label">控制中心快捷按钮</span><div class="setting-segments">${shortcuts}</div><p class="shortcut-note">再次点按可移除；控制中心入口始终保留。</p></div><button class="secondary-button reader-reset" data-action="reader-reset">恢复默认设置</button><p class="reader-settings-note">${closingNote}</p>`);
 }
+// The prototype simulates hardware. Local speech is only included in the private offline bundle.
+const audio = { screen: 'home', history: [], position: 84, duration: 527, index: 0, playing: false,
+  rate: 1, volume: 75, preload: 0, voice: '默认', power: true, output: '旅行耳机', found: false,
+  paired: ['旅行耳机'], titles: ['雾中来信', '旧城回响', '无人街角', '雨夜灯火'], book: '山海行记' };
+const audioTime = seconds => `${String(Math.floor(seconds / 60)).padStart(2,'0')}:${String(Math.floor(seconds % 60)).padStart(2,'0')}`;
+// Optional, privately packaged speech samples. No cloud requests or keys in the demo.
+const editions = window.potatoSamples || [];
+const narration = new Audio();
+let sampleEdition, sampleIndex = 0;
+function loadScene(index, play = true) {
+  sampleIndex = index;
+  const scene = sampleEdition.tracks[index];
+  narration.src = scene.src;
+  narration.volume = audio.volume/100;
+  if (play) narration.play().catch(error => { if (error.name!=='AbortError') showToast('请点继续播放'); });
+}
+function syncSpeech() {
+  const panel=app.querySelector('.follow-text');
+  if (!panel || !sampleEdition) return;
+  const scene=sampleEdition.tracks[sampleIndex];
+  const t=narration.currentTime;
+  const cue=Math.max(0,scene.cues.findLastIndex(c=>c.start<=t));
+  if (panel.dataset.cue!==String(cue)) {
+    panel.dataset.cue=String(cue);
+    panel.querySelectorAll('.cue').forEach((line,i)=>line.classList.toggle('speaking',i===cue));
+    const line=panel.querySelector('.speaking');
+    panel.scrollTop=Math.max(0,line.offsetTop-panel.clientHeight/3);
+  }
+  const timer=app.querySelector('[data-speech-time]');
+  timer.textContent=audioTime(t);
+  app.querySelector('[data-speech-seek]').value=t;
+  app.querySelector('[data-action="speech-toggle"]').textContent=narration.paused?'继续播放':'暂停';
+}
+for (const name of ['timeupdate','play','pause','seeked']) narration.addEventListener(name,syncSpeech);
+narration.addEventListener('ended',()=>{
+  if (!sampleEdition || audio.screen!=='follow' || state.dialog!=='audio') return;
+  if (sampleIndex+1<sampleEdition.tracks.length) {
+    loadScene(sampleIndex+1);render({preserveScroll:true});syncSpeech();
+  } else syncSpeech();
+});
+function followPanel() {
+  if (!sampleEdition) return '';
+  const scene=sampleEdition.tracks[sampleIndex];
+  return `<div class="follow-screen"><div class="follow-heading"><small>${escapeHtml(sampleEdition.label)}　·　${sampleIndex+1} / ${sampleEdition.tracks.length}</small><h3>${escapeHtml(scene.name)}</h3></div>
+    <div class="follow-text">${scene.cues.map((cue,i)=>`<button class="cue" data-action="speech-line" data-value="${i}">${escapeHtml(cue.text)}</button>`).join('')}</div>
+    <div class="audio-time"><span data-speech-time>00:00</span><input type="range" min="0" max="${scene.duration}" step="0.1" data-speech-seek value="0" aria-label="跟读进度"><span>${audioTime(scene.duration)}</span></div>
+    <div class="audio-buttons"><button class="secondary-button" data-action="speech-prev" ${!sampleIndex?'disabled':''}>上一段</button><button class="primary-button" data-action="speech-toggle">继续播放</button><button class="secondary-button" data-action="speech-next" ${sampleIndex===sampleEdition.tracks.length-1?'disabled':''}>下一段</button></div></div>`;
+}
+function speechAction(action,control) {
+  if (action==='speech-edition') {
+    sampleEdition=editions[Number(control.dataset.value)];
+    audio.playing=false; audio.history.push(audio.screen); audio.screen='follow';
+    loadScene(0);
+  } else if (action==='speech-line') {
+    narration.currentTime=sampleEdition.tracks[sampleIndex].cues[Number(control.dataset.value)].start;
+    if (narration.paused) narration.play();
+  } else if (action==='speech-toggle') {
+    if (narration.paused) narration.play(); else narration.pause();
+  } else loadScene(sampleIndex+(action==='speech-next'?1:-1));
+  if (!['speech-line','speech-toggle'].includes(action)) render({preserveScroll:true});
+  syncSpeech();
+}
+app.addEventListener('input',e=>{
+  if (e.target.matches('[data-speech-seek]')) narration.currentTime=Number(e.target.value);
+});
+
+
+function audioPanel() {
+  const a = audio;
+  const row = (id, title, note = '', hint = '›', value = '') => `<button class="audio-row" data-action="audio-${id}" data-value="${escapeHtml(value)}"><span>${escapeHtml(title)}${note ? `<small>${escapeHtml(note)}</small>` : ''}</span><b>${escapeHtml(hint)}</b></button>`;
+  const button = (id, label, value = '', primary = false, disabled = false) => `<button class="${primary ? 'primary-button' : 'secondary-button'}" data-action="audio-${id}" data-value="${value}" ${disabled?'disabled':''}>${label}</button>`;
+  const group = (...items) => `<div class="audio-buttons">${items.join('')}</div>`;
+  const open = (id, label, note, hint) => row('open',label,note,hint,id);
+  const current = a.titles[a.index];
+  const bluetooth = open('bluetooth','蓝牙连接',a.output || (a.power ? '未连接耳机或音箱' : '蓝牙已关闭'),a.output ? '已就绪' : '管理');
+  const frames = {
+    shelf: ['有声书架',editions.length ? '已保存在本机 · 点按开始边看边听' : '已生成的章节',()=> editions.length ?
+      editions.map((e,i)=>`<button class="edition" data-action="speech-edition" data-value="${i}"><span class="audio-symbol">${icon('headphones')}</span><span><small>${escapeHtml(e.title)}</small><strong>${escapeHtml(e.label)}</strong><small>${e.tracks.length} 段 · ${audioTime(e.tracks.reduce((n,t)=>n+t.duration,0))} · 带字幕</small></span>${icon('chevronRight')}</button>`).join('') :
+      '<p class="sheet-copy">暂无本地音频。可从书籍详情进入「生成有声书」。</p>'],
+    follow: ['边看边听',sampleEdition?.title || '',followPanel],
+    generate: ['生成有声书',selectedBook()?.title || '选择章节',()=> ['雾中来信','旧城回响','无人街角'].map((name,i)=>open('confirm','第 '+(i+1)+' 章 · '+name,'选择章节后核对用量','选择')).join('')],
+    confirm: ['生成有声书',a.chapterLabel || 'MiMo · 原文直读',()=>open('voices','朗读音色','MiMo · 原文直读',a.voice)+row('explain','确认生成并保存','用量示例 · 1,560 字，需生成 8 段。预览不扣费。','说明')+open('shelf','查看有声书架','已生成的音频可离线收听')],
+
+    home: ['有声书',a.book,() => `<div class="audio-lead"><div class="audio-symbol">${icon('headphones')}</div><div><small>${a.playing?'正在播放':'继续收听'} · 第 ${a.index+1} 章</small><h3>${current}</h3><span data-audio-time>${audioTime(a.position)}</span> / ${audioTime(a.duration)}</div>${button('open','播放器','player',true)}</div>`
+      +open('shelf','有声书架','已生成的章节与朗读片段','打开')+open('queue','本书音频目录','本地文件夹 · 4 章','查看')+open('files','播放音频文件','点按文件即可播放')
+      +open('preload','有声书预加载','',a.preload ? `后续 ${a.preload} 章` : '关闭')
+      +open('voice','纯朗读','原文直读 · 音色与密钥','MiMo TTS')+bluetooth],
+    player: ['听书',a.playing?'正在播放':'已暂停',() => `<div class="audio-title"><small>${escapeHtml(a.book)} · ${a.index+1} / ${a.titles.length}</small><h3>${current}</h3></div>
+      <div class="audio-time"><span data-audio-time>${audioTime(a.position)}</span><input type="range" data-audio-seek aria-label="播放位置" min="0" max="${a.duration}" value="${a.position}"><span>${audioTime(a.duration)}</span></div>`
+      +group(button('step','上一段',-1,false,!a.index),button('toggle',a.playing?'暂停':'继续播放','',true),button('step','下一段',1,false,a.index===a.titles.length-1))
+      +group(button('skip','退 15 秒',-15),button('open','播放列表','queue'),button('skip','进 15 秒',15))
+      +group(button('rate','慢一点',-.25),button('rate',a.rate+'×',0),button('rate','快一点',.25))
+      +group(button('volume','音量 −',-5),`<span>${a.volume}%</span>`,button('volume','音量 ＋',5))
+      +bluetooth+row('stop','停止播放','返回后可保持播放','停止')],
+    queue: ['播放列表',a.book,() => a.titles.map((name,i)=>row('track',name,`第 ${i+1} 章`,i===a.index?'当前':'播放',i)).join('')],
+    files: ['选择音频','本地示例文件夹',()=>a.titles.map((name,i)=>row('track',`0${i+1}  ${name}.mp3`,'','播放',i)).join('')],
+    preload: ['有声书预加载','只下载已有音频',()=>[0,1,3].map(n=>row('preload',n?`接下来 ${n} 章`:'关闭','',a.preload===n?'已选':'选择',n)).join('')],
+    voice: ['纯朗读','MiMo TTS · 单人原文直读',()=>open('voices','朗读音色','同一音色贯穿全文',a.voice)
+      +row('key','小米 MiMo API Key','仅在 Kindle 上配置，原型不接收密钥','说明')+row('sample','试听科普短句','演示播放操作，不提交云端请求','预览')+bluetooth],
+    voices: ['朗读音色','MiMo TTS',()=>['默认','白桦','茉莉','苏打','冰糖'].map(v=>row('voice',v,'',v===a.voice?'已选':'选择',v)).join('')],
+    bluetooth: ['蓝牙连接','耳机与音箱',()=>row('power','蓝牙',a.power?'已开启':'已关闭',a.power?'关闭':'开启')
+      +(a.power ? `<div class="route-note">${icon('bluetooth')}<span>蓝牙音频输出</span><b>${a.output?'已就绪':'未就绪'}</b></div>`
+        +row('scan','搜索附近设备','请将耳机或音箱置于配对模式',a.found?'重新搜索':'搜索')
+        +[...a.paired,...(a.found&&!a.paired.includes('客厅音箱')?['客厅音箱']:[])].map(name=>row('pair',name,a.output===name?'已连接':a.paired.includes(name)?'已配对':'附近设备',a.output===name?'断开':a.paired.includes(name)?'连接':'配对',name)).join(''):'')
+      +row('stock','前往原厂蓝牙设置','需要输入配对码或无法连接时使用')],
+  };
+  const [title, note, body] = frames[a.screen];
+  return `<section class="audio-panel"><header class="device-header"><button class="icon-button" aria-label="返回" data-action="audio-back">${icon('back')}</button><div class="device-heading"><h2>${title}</h2><p>${escapeHtml(note)}</p></div><button class="icon-button" data-action="close-dialog" aria-label="关闭">${icon('close')}</button></header><div class="audio-body">${body()}</div><p class="audio-caption">${a.screen==="follow"?"点按文字跳转 · 音频来自已生成的本机试听":a.screen==="shelf"&&editions.length?"本地试听 · 不调用云端服务":"操作演示 · 不控制真实设备"}</p></section>`;
+}
+function audioAction(action, control) {
+  const a=audio, value=control.dataset.value, n=Number(value);
+  const next = name => { a.history.push(a.screen); a.screen=name; };
+  const back = () => { a.screen=a.history.pop() || 'home'; };
+  if (action==='audio-explain') showToast('请在 Kindle 上确认生成，网页预览不会扣费');
+  if (action==='audio-home') {
+    if (['detail','reader'].includes(state.dialog) || state.view==='reader') a.book=selectedBook()?.title || a.book;
+    a.screen='home'; a.history=[]; openDialog('audio'); return;
+  }
+  if (state.dialog!=='audio') { a.history=[]; a.screen='home'; state.dialog='audio'; }
+  if (action==='audio-back') { if (!a.history.length) return closeDialog(); back(); }
+  if (action==='audio-open') {
+    if (value==='confirm') a.chapterLabel=control.querySelector('span').firstChild.textContent;
+    next(value);
+  }
+  if (action==='audio-toggle') { if (!a.output) next('bluetooth'); else a.playing=!a.playing; }
+  if (action==='audio-rate') a.rate=n ? Math.max(.75,Math.min(2,a.rate+n)) : 1;
+  if (action==='audio-volume') a.volume=Math.max(0,Math.min(100,a.volume+n));
+  if (action==='audio-step') { a.index+=n; a.position=0; }
+  if (action==='audio-skip') a.position=Math.max(0,Math.min(a.duration,a.position+n));
+  if (action==='audio-stop') { a.playing=false; a.screen='home'; a.history=[]; }
+  if (action==='audio-track' || action==='audio-sample') {
+    if (action==='audio-track') a.index=n;
+    if (action==='audio-sample') {
+      a.beforeSample={book:a.book, titles:a.titles, index:a.index, position:a.position, duration:a.duration};
+      a.book='MiMo · 科普短句'; a.titles=['水的沸点']; a.index=0; a.duration=12;
+    }
+    a.position=0; a.playing=!!a.output; a.history=['home']; a.screen='player';
+    if (!a.output) next('bluetooth');
+  }
+  if (action==='audio-voice') { a.voice=value; back(); }
+  if (action==='audio-preload') { a.preload=n; back(); }
+  if (action==='audio-key') showToast('请在 Kindle 的纯朗读页面配置密钥');
+  if (action==='audio-stock') showToast('真机会先询问是否退出到原厂系统');
+  if (action==='audio-power') { a.power=!a.power; a.output=''; a.found=false; a.playing=false; }
+  if (action==='audio-scan') { a.found=true; showToast('附近设备列表已更新'); }
+  if (action==='audio-pair') { if (!a.paired.includes(value)) a.paired.push(value); a.output=a.output===value?'':value; if (!a.output) a.playing=false; }
+  if (a.screen==='home' && a.beforeSample) { Object.assign(a,a.beforeSample); a.playing=false; delete a.beforeSample; }
+  render({preserveScroll:true});
+}
+app.addEventListener('input', e=>{
+  if (e.target.matches('[data-audio-seek]')) {
+    audio.position=Number(e.target.value);
+    app.querySelector('[data-audio-time]').textContent=audioTime(audio.position);
+  }
+});
+setInterval(()=>{
+  if (!audio.playing) return;
+  audio.position=Math.min(audio.duration,audio.position+audio.rate);
+  if (audio.position===audio.duration) {
+    audio.playing=false;
+    if (state.dialog==='audio' && audio.screen!=='follow') render({preserveScroll:true});
+  }
+  const time=app.querySelector('[data-audio-time]'), slider=app.querySelector('[data-audio-seek]');
+  if (time) time.textContent=audioTime(audio.position);
+  if (slider && document.activeElement!==slider) slider.value=audio.position;
+},1000);
+
+
 function dialog() {
+  if (state.dialog === 'audio') return audioPanel();
   if (state.dialog === 'menu') return menuDialog();
   if (state.dialog === 'detail') return detailDialog();
   if (state.dialog === 'cache') return cacheDialog();
@@ -291,6 +464,7 @@ function turnReaderPage(delta) {
   render();
 }
 function render(options = {}) {
+  if (state.dialog!=='audio' || audio.screen!=='follow') narration.pause();
   const previousScroll = options.preserveScroll ? app.querySelector('.library-scroll')?.scrollTop || 0 : 0;
   const previousReaderScroll = options.preserveScroll ? app.querySelector('.reader-page')?.scrollTop || 0 : 0;
   const previousSheetScroll = options.preserveScroll ? app.querySelector('.sheet')?.scrollTop || 0 : 0;
@@ -344,6 +518,8 @@ app.addEventListener('click', (event) => {
   const control = event.target.closest('[data-action]');
   if (!control || control.disabled) return;
   const action = control.dataset.action;
+  if (action.startsWith('speech-')) return speechAction(action,control);
+  if (action.startsWith('audio-')) return audioAction(action,control);
   if (action === 'menu') openDialog('menu');
   else if (action === 'close-dialog') closeDialog();
   else if (action === 'refresh') refreshShelf();
@@ -467,4 +643,9 @@ document.addEventListener('keydown', (event) => {
   else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
 });
 
+if (editions.length) {
+  state.dialog='audio';
+  audio.screen='shelf';
+  audio.history=['home'];
+}
 render();

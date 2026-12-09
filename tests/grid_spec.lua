@@ -157,3 +157,33 @@ local grid_file = assert(io.open(UNIFIED_ROOT .. "/unified/ui/book_grid.lua", "r
 local grid_source = grid_file:read("*a")
 grid_file:close()
 check(not grid_source:find('require("fanqie.', 1, true), "grid must not depend on a content source")
+
+-- Render the real page with the player controls on a Basic 3 size screen.
+package.loaded["ui/widget/container/leftcontainer"]=Base
+package.loaded["ui/widget/textboxwidget"]=Base
+local Page=require("unified.ui.page")
+local seek,play
+local audio=Page.show{title="听书",subtitle="正在播放",rows={
+    {label="示例章节",subtitle="第一章"},
+    {left="00:10",right="02:00",duration=120,position=10,seek=function(value) seek=value end},
+    {controls={{label="上一段"},{label="暂停",callback=function() play=true end},{label="下一段"}}},
+}}
+eq(audio.pages,1)
+eq(#audio.targets,3)
+local bar=audio.targets[2]
+function audio.elapsed_label:setText(text) self.text=text end
+audio:updateElapsed(45,"00:45")
+eq(audio.elapsed_label.text,"00:45")
+eq(audio.seek_slider.value,45)
+bar.box.dimen.x=86
+bar.box.dimen.y=100
+bar.callback({x=300})
+eq(seek,60)
+audio.targets[3].callback()
+check(play)
+local follow=Page.show{title="边看边听",transcript=string.rep("原文。",72),rows={
+    audio.rows[2],audio.rows[3],{controls={{label="停止播放",callback=function() end}}},
+}}
+eq(follow.pages,1)
+eq(follow.per_page,3)
+eq(#follow.targets,4)

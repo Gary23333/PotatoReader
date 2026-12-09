@@ -56,8 +56,8 @@ local function line(w)
     return frame(blank(w, 1), w, 1, PAPER)
 end
 
-function Page:_target(callback, box)
-    if callback then self.targets[#self.targets + 1] = { callback = callback, box = box } end
+function Page:_target(callback, box, with_position)
+    if callback then self.targets[#self.targets + 1] = { callback = callback, box = box, with_position = with_position } end
     return box
 end
 
@@ -118,20 +118,53 @@ function Page:_hero(w, available)
 end
 
 function Page:_row(row, w, h)
+    if row.controls then
+        local group = HorizontalGroup:new{ align = "center" }
+        for i, control in ipairs(row.controls) do
+            local width = math.floor(i*w/#row.controls) - math.floor((i-1)*w/#row.controls)
+            local inset = scale(4)
+            local caption = label(control.label, 17, width-scale(12), not control.callback, control.primary)
+            if control.primary then caption.fgcolor = WHITE end
+            local button = FrameContainer:new{
+                padding = 0, bordersize = 1, radius = scale(4),
+                color = control.callback and BLACK or PAPER, background = control.primary and BLACK or WHITE,
+                CenterContainer:new{ dimen=Geom:new{w=width-2*inset-2,h=h-2*inset-2},caption },
+            }
+            group[i] = self:_target(control.callback, frame(button,width,h,WHITE))
+        end
+        return group
+    end
+    if row.seek then
+        local side = scale(86)
+        local slider = require("unified.ui.slider"):new{
+            dimen = Geom:new{w=w-2*side, h=h}, minimum=0, maximum=math.max(1, row.duration),
+            value=row.position, knob_size=6,
+        }
+        local elapsed = label(row.left, 14, side, true)
+        self.seek_slider, self.elapsed_label = slider, elapsed
+        return HorizontalGroup:new{align="center",
+            frame(elapsed, side, h),
+            self:_target(function(pos) if row.duration > 0 then row.seek(slider:valueAt(pos.x)) end end, slider, true),
+            frame(label(row.right, 14, side, true), side, h),
+        }
+    end
     local pad, hint_width = scale(19), row.hint and math.floor(w / 4) or scale(24)
-    local text_w = w - 2 * pad - hint_width - scale(10)
+    local icon_width = row.icon and scale(39) or 0
+    local text_w = w - 2 * pad - hint_width - scale(10) - icon_width
     local title = label(row.label, 18, text_w, row.disabled, row.primary or row.active)
     local lines = VerticalGroup:new{ align = "left", title }
     if row.subtitle and row.subtitle ~= "" then
         lines[#lines + 1] = gap(4)
         lines[#lines + 1] = label(row.subtitle, 13, text_w, true)
     end
-    local content = HorizontalGroup:new{
-        align = "center",
-        HorizontalSpan:new{ width = pad }, frame(lines, text_w, h, nil, true),
-        HorizontalSpan:new{ width = scale(10) },
-        frame(label(row.hint or (row.callback and "›"), 15, hint_width, true), hint_width, h),
-    }
+    local content = HorizontalGroup:new{align="center",HorizontalSpan:new{width=pad}}
+    if row.icon then
+        content[#content+1] = frame(ImageWidget:new{file=ICON_DIR.."/"..row.icon..".svg",
+            width=scale(23),height=scale(23),alpha=true},icon_width,h,nil,true)
+    end
+    content[#content+1] = frame(lines,text_w,h,nil,true)
+    content[#content+1] = HorizontalSpan:new{width=scale(10)}
+    content[#content+1] = frame(label(row.hint or (row.callback and "›"),15,hint_width,true),hint_width,h)
     return self:_target(row.disabled ~= true and row.callback, frame(content, w, h, row.active and PAPER))
 end
 
@@ -181,7 +214,16 @@ function Page:_welcome(w, h)
     self[1] = frame(stack, w, h, WHITE)
 end
 
+function Page:updateElapsed(value, text)
+    if not self.seek_slider or self.seek_slider.value==value then return end
+    self.seek_slider.value=value
+    self.elapsed_label:setText(text)
+    local bar=self.seek_slider.dimen
+    if bar.y then UIManager:setDirty(self,"ui",Geom:new{x=0,y=bar.y,w=self.dimen.w,h=bar.h}) end
+end
+
 function Page:update(rows, page)
+    self.seek_slider,self.elapsed_label=nil,nil
     if rows then self.rows = rows end
     if self[1] then self[1]:free() end
     self.targets = {}
@@ -201,6 +243,20 @@ function Page:update(rows, page)
         body_h = body_h - hero:getSize().h
     end
     local row_h = scale(self.hero and 51 or 54)
+    if self.transcript then
+        local pad = scale(24)
+        local area = math.max(1, body_h - 3*(row_h+1) - 1)
+        local text = self.transcript:gsub("%s*\n%s*", "　")
+        local size = 22
+        while size > 13 and math.floor((w-2*pad)/scale(size+1))*math.floor((area-scale(24))/scale(size*1.5)) < 230 do
+            size=size-1
+        end
+        local body=TextBoxWidget:new{ text=text, width=w-2*pad, face=Font:getFace("smallinfofont",size),
+            fgcolor=BLACK, alignment="left", height=area-scale(12) }
+        stack[#stack+1]=frame(body,w,area,WHITE)
+        stack[#stack+1]=line(w)
+        body_h=body_h-area-1
+    end
     local per_page = math.max(1, math.floor(body_h / (row_h + 1)))
     self.per_page = per_page
     local count = self.row_count or #self.rows
@@ -269,7 +325,7 @@ end
 function Page:onTapPage(_, ges)
     for _, target in ipairs(self.targets) do
         if target.box.dimen and target.box.dimen:contains(ges.pos) then
-            target.callback()
+            if target.with_position then target.callback(ges.pos) else target.callback() end
             break
         end
     end

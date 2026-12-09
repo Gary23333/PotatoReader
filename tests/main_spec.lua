@@ -211,9 +211,13 @@ ui.library.async, source.coverInfo = original_async, original_info
 
 -- 详情 → 三档缓存 → 对应内容源收到 20 章请求。
 local current_book = ui.library.by_source.fanqie[1]
+function source:audioCatalog() return {} end
+function source:audioText() return "" end
 view.opts.on_select(current_book)
 local detail = ui._detail
 check(detail ~= nil)
+eq(detail.rows[#detail.rows].label,"生成有声书")
+eq(detail.rows[#detail.rows].hint,"MiMo")
 eq(detail.rows[3].hint, "2 章")
 detail.rows[3].callback()
 local cache_dialog = ui._cache
@@ -303,7 +307,8 @@ eq(second.last_query, "导入")
 eq(second_store.view.item_table[1].uid, "weread:snapshot")
 second_store.view.opts.on_select(second_store.view.item_table[1].book)
 eq(ui._detail.hero.title, "导入图书")
-eq(#ui._detail.rows, 2)
+eq(#ui._detail.rows, 3)
+eq(ui._detail.rows[3].label, "听这本书")
 eq(ui._detail.rows[1].label, "手机扫码打开")
 ui._detail.rows[1].callback()
 eq(second.opened_link, "snapshot")
@@ -313,7 +318,7 @@ eq(ui._chapters.rows[1].callback, nil)
 ui:_closeDialog("_chapters")
 ui:_closeDialog("_detail")
 local metadata_only = Models.book(second, { id = "metadata", title = "仅有元数据" })
-eq(#ui:showBook(metadata_only).rows, 0)
+eq(ui:showBook(metadata_only).rows[1].label, "听这本书")
 ui:_closeDialog("_detail")
 second_store.view.opts.on_sources()
 check(last_shown.rows[2].active)
@@ -438,3 +443,19 @@ eq(UIManager.exit_event, "Exit")
 kindle = false
 actions = ui:showActions()
 check(actions.rows[#actions.rows].label ~= "退出到 Kindle 原厂系统")
+
+-- KOReader books without the Fanqie reader chrome still expose the selection action.
+local make_action, selected
+ui.ui = { document = {}, highlight = {
+    addToHighlightDialog = function(_, _, callback) make_action = callback end,
+} }
+ui:init()
+ui:addToMainMenu(menu_items)
+eq(menu_items.potato_plain_tts.text, "纯朗读 · MiMo")
+function ui:showPlainTTS(text) selected = text end
+local highlight = { selected_text = {text = "只读这一段"}, onClose = function(self) self.selected_text = nil end }
+local action = make_action(highlight)
+eq(action.text, "纯朗读")
+action.callback()
+eq(selected, "只读这一段")
+eq(highlight.selected_text, nil)

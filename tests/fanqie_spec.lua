@@ -55,6 +55,25 @@ package.preload["fanqie.content"] = function() return {
 package.loaded["fanqie.content"] = nil
 eq(source:cacheInfo(book).count, 2)
 eq(book.cache_count, 2)
+local content=require("fanqie.content")
+local chapter=TEMP_ROOT.."/chapter_a.html"
+local part=assert(io.open(chapter,"wb"))
+part:write("<body><p>本地内容</p></body>");part:close()
+content.load_catalog_cache=function() return {{itemId="a",title="开头"},{itemId="c",title="结尾"}} end
+content.find_chapter_file=function(_,_,id) if id=="a" then return chapter end end
+content.decode_html_entities=function(s) return s end
+content.fetch_chapter_content=function(client,_,raw,item)
+    eq(client,plugin.client)
+    eq(raw.book_id,"7")
+    eq(item.itemId,"c")
+    return "<body><p>远程内容</p></body>"
+end
+local chapters=source:audioCatalog(book)
+eq(#chapters,2)
+eq(chapters[1].cached,true)
+eq(chapters[2].cached,false)
+eq(source:audioText(book,chapters[1]),"本地内容\n")
+eq(source:audioText(book,chapters[2]),"远程内容\n")
 
 local existing_cover = nil
 local cover_target = TEST_ROOT .. "/.cover_test.jpg"

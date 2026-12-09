@@ -116,9 +116,9 @@ function Panel:init()
     local width = self.dimen.w
     local padding = size(20)
     local inner = width - 2 * padding
-    local has_bluetooth_panel = Device.isKindle and Device:isKindle()
+    local has_bluetooth_panel = self.on_bluetooth and Device.isKindle and Device:isKindle()
     local count = 2 + (self.on_actions and 1 or 0) + (Device:canSuspend() and 1 or 0)
-        + (self.on_settings and 1 or 0) + (has_bluetooth_panel and 1 or 0)
+        + (self.on_settings and 1 or 0) + (has_bluetooth_panel and 1 or 0) + (self.on_audiobooks and 1 or 0)
     local slot_width = math.floor(inner / count)
     local tile_size = math.min(size(58), slot_width - size(6))
 
@@ -141,9 +141,11 @@ function Panel:init()
         end
     end }, slot_width, tile_size)
     if has_bluetooth_panel then
-        self:_addAction(row, { icon = "bluetooth", text = "蓝牙", callback = function()
-            require("unified.ui.bluetooth_panel").show(self.on_exit)
-        end }, slot_width, tile_size)
+        self:_addAction(row, { icon = "bluetooth", text = "蓝牙", callback = self.on_bluetooth,
+            active = require("unified.kindle_bluetooth").power() }, slot_width, tile_size)
+    end
+    if self.on_audiobooks then
+        self:_addAction(row, { icon = "headphones", text = "听书", callback = self.on_audiobooks }, slot_width, tile_size)
     end
     if self.on_actions then
         self:_addAction(row, { icon = "library", text = self.actions_label or "书架操作", callback = self.on_actions }, slot_width, tile_size)

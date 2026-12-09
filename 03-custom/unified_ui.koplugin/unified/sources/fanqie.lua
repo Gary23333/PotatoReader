@@ -165,6 +165,40 @@ function FanqieSource:fetchChapters(book)
     return { entries = entries, chapters = chapters }
 end
 
+function FanqieSource:audioCatalog(book)
+    local plugin = self:getPlugin()
+    local content = require("fanqie.content")
+    local catalog = content.load_catalog_cache(plugin.settings,book.book_id)
+    if not catalog or #catalog==0 then catalog=plugin:get_chapters(book.book_id) end
+    local cached = content.load_cache_index(plugin.settings,book.book_id) or {}
+    local rows={}
+    for i,raw in ipairs(catalog or {}) do
+        local chapter=Models.chapter(book.source,raw,i)
+        if chapter then
+            rows[#rows+1]={id=chapter.chapter_id,title=chapter.title,index=i,cached=cached[chapter.chapter_id]~=nil}
+        end
+    end
+    return rows
+end
+
+function FanqieSource:audioText(book, entry)
+    local plugin=self:getPlugin()
+    local content=require("fanqie.content")
+    local speech=require("unified.mimo_tts")
+    local cached=content.load_cache_index(plugin.settings,book.book_id) or {}
+    local path=cached[entry.id]
+    local text=type(path)=="string" and speech.chapter(path)
+    if not text then
+        path=content.find_chapter_file(plugin.settings,book.book_id,entry.id)
+        text=path and speech.chapter(path)
+    end
+    if text then return text end
+    local raw=book.raw
+    if not (raw.book_id or raw.bookId) then raw={book_id=book.book_id,title=book.title} end
+    local html=content.fetch_chapter_content(plugin.client,plugin.settings,raw,{itemId=entry.id,title=entry.title},{})
+    return speech.fromHTML(html)
+end
+
 function FanqieSource:openChapter(book, chapters, index)
     local plugin = self:getPlugin()
     if not plugin or not plugin.openChapter then return nil, "内容源暂不可用" end

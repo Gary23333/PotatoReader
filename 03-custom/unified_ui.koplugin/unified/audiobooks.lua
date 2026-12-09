@@ -43,6 +43,7 @@ function Audiobooks.saveFolder(folder)
     if G_reader_settings:readSetting(LAST_FOLDER) == folder then return end
     G_reader_settings:saveSetting(LAST_FOLDER, folder)
     G_reader_settings:flush()
+    return true
 end
 
 local function parseManifest(payload, book, folder)
@@ -75,7 +76,7 @@ end
 
 function Audiobooks.openFolder(folder)
     folder = folder:gsub("/+$", "")
-    local book = { title = folder:match("[^/]+$") or "本地有声书", chapters = {} }
+    local book = { title = folder:match("[^/]+$") or "本地有声书", chapters = {}, folder = folder }
     local manifest = io.open(folder .. "/chapters.json", "rb")
     if manifest then
         local payload = manifest:read(MAX_MANIFEST_BYTES + 1)

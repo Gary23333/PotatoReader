@@ -58,6 +58,16 @@ function UnifiedUI:init()
         self.ui.menu:registerToMainMenu(self)
     end
     if self.ui and self.ui.document then
+        local highlight = self.ui.highlight
+        if highlight and highlight.addToHighlightDialog then
+            highlight:addToHighlightDialog("95_potato_plain_tts", function(owner)
+                return { text = "纯朗读", callback = function()
+                    local text = owner.selected_text and owner.selected_text.text
+                    owner:onClose()
+                    if text then self:showPlainTTS(text) end
+                end }
+            end)
+        end
         local ok, chrome = pcall(function()
             local source = self.registry:get("fanqie")
             local session = source and source:getReadingSession()
@@ -118,7 +128,10 @@ function UnifiedUI:_closeDialog(field)
 end
 
 function UnifiedUI:close()
+    self:closePlainTTS()
     for _, field in ipairs({ "_welcome", "_reader_settings", "_download_jobs", "_cache", "_chapters", "_detail",
+            "_bluetooth", "_audio_queue", "_audio_player", "_audio_browser", "_audio_resume",
+            "_edition", "_generated_chapters", "_generated", "_generate_book",
             "_audiobook_settings", "_audiobook_chapters", "_audiobooks" }) do
         self:_closeDialog(field)
     end
@@ -140,7 +153,10 @@ function UnifiedUI:onCloseDocument()
         self:close()
         self.reader:detach()
         self.reader = nil
+    else
+        self:close()
     end
+    self.audio_session = nil
 end
 
 function UnifiedUI:onPageUpdate(page)
@@ -348,6 +364,7 @@ function UnifiedUI:open()
     opts.on_shelf = function() self_ref:setMode("shelf") end
     opts.on_recent = function() self_ref:setMode("recent") end
     opts.on_audiobooks = function() self_ref:showAudiobooks() end
+    opts.on_bluetooth = function() self_ref:showBluetooth() end
     opts.on_wifi = function() self_ref:toggleWifi() end
     opts.on_settings = function() self_ref:showGlobalSettings() end
     opts.on_exit = function() self_ref:confirmExitToKindle() end
@@ -360,8 +377,37 @@ function UnifiedUI:open()
     return self.view
 end
 
-function UnifiedUI:showAudiobooks()
-    return require("unified.ui.audiobooks").show(self)
+function UnifiedUI:showAudiobooks(book)
+    return require("unified.ui.audiobooks").show(self,book)
+end
+
+function UnifiedUI:isKindleAudio()
+    local device = require("device")
+    return device.isKindle and device:isKindle()
+end
+
+function UnifiedUI:showBluetooth(return_action)
+    local panel=require("unified.ui.bluetooth_panel").show(self, return_action)
+    local close=panel.on_close
+    panel.on_close=function(view)
+        if close then close(view) end
+        if self._audiobooks and self._audiobooks.refreshAudio then self._audiobooks:refreshAudio() end
+    end
+    return panel
+end
+
+function UnifiedUI:showPlainTTS(selection, options)
+    return require("unified.ui.plain_tts").show(self, selection, options)
+end
+
+function UnifiedUI:showGeneratedAudio(book)
+    return require("unified.ui.generated_shelf").show(self,book)
+end
+
+function UnifiedUI:closePlainTTS()
+    for _, field in ipairs({ "_tts_input", "_tts_prompt", "_tts_voices", "_tts" }) do
+        self:_closeDialog(field)
+    end
 end
 
 function UnifiedUI:refresh(force_refresh)
@@ -575,6 +621,14 @@ function UnifiedUI:showBook(book, in_store)
             end)
         end }
     end
+    rows[#rows+1] = {label="听这本书", subtitle="关联本地有声书或管理播放", callback=function()
+        self:showAudiobooks(book)
+    end}
+    if source.audioCatalog and source.audioText then
+        rows[#rows+1]={label="生成有声书",hint="MiMo",subtitle="选章生成并保存到有声书架",callback=function()
+            require("unified.ui.generated_shelf").generate(self,book)
+        end}
+    end
     return self:_page("_detail", {
         title = "书籍详情", subtitle = book.source_name, rows = rows,
         hero = {
@@ -759,6 +813,16 @@ end
 
 function UnifiedUI:addToMainMenu(menu_items)
     local self_ref = self
+    if self.ui and self.ui.document then
+        menu_items.potato_audiobooks = {
+            text = "有声书", sorting_hint = "tools",
+            callback = function() self_ref:showAudiobooks(self_ref.reader and self_ref.reader.session.book) end,
+        }
+        menu_items.potato_plain_tts = {
+            text = "纯朗读 · MiMo", sorting_hint = "tools",
+            callback = function() self_ref:showPlainTTS() end,
+        }
+    end
     menu_items.unified_ui = {
         text = _("PotatoReader"),
         sorting_hint = "tools",

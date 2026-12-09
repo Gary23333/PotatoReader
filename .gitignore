@@ -7,3 +7,7 @@ __pycache__/
 /tests/shelf_cache.lua
 /device-backups/
 /device-diagnostics/
+potatoreader-mimo.key
+potatoreader-mimo.key.part
+**/cache/potatoreader-tts/
+potatoreader-audio/
