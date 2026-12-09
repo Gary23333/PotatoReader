@@ -45,9 +45,9 @@ end
 function Reader:_progress()
     local reader = self.ui
     local total = reader.document and reader.document:getPageCount() or 0
-    local page = reader:getCurrentPage() or 1
     if total < 1 then return 0 end
-    return math.max(0, math.min(1, (self.current_page or page) / total))
+    local page = self.current_page or reader:getCurrentPage() or 1
+    return math.max(0, math.min(1, page / total))
 end
 
 function Reader:_chapterText()
@@ -73,12 +73,15 @@ function Reader:_build()
     local progress_h = scale(29)
     local section = math.floor(w / 4)
     local progress_width = w - 2 * section
+    local progress = self.bars_visible and self:_progress() or 0
+    self.last_progress = progress
+    self.percent_text = string.format("%d%%", math.floor(progress * 100 + 0.5))
     self.progress = ProgressWidget:new{
         width = progress_width, height = scale(4), margin_h = 0, margin_v = 0,
         bordersize = 0, radius = 0, bgcolor = PAPER, fillcolor = BLACK,
-        percentage = self:_progress(),
+        percentage = progress,
     }
-    self.percent = label(string.format("%d%%", math.floor(self:_progress() * 100 + 0.5)), 13, section, true)
+    self.percent = label(self.percent_text, 13, section, true)
     local progress_row = HorizontalGroup:new{
         align = "center",
         frame(label(self:_chapterText(), 13, section, true), section, progress_h, WHITE),
@@ -112,14 +115,22 @@ end
 function Reader:setBarsVisible(visible)
     if self.bars_visible == visible then return end
     self.bars_visible = visible
+    if visible then self:updateProgress() end
     UIManager:setDirty(self.ui.dialog or self.ui, "ui")
 end
 
 function Reader:updateProgress(page)
     if type(page) == "number" then self.current_page = page end
+    if not self.bars_visible then return end
     local progress = self:_progress()
+    if progress == self.last_progress then return end
+    self.last_progress = progress
     self.progress:setPercentage(progress)
-    self.percent:setText(string.format("%d%%", math.floor(progress * 100 + 0.5)))
+    local text = string.format("%d%%", math.floor(progress * 100 + 0.5))
+    if text ~= self.percent_text then
+        self.percent_text = text
+        self.percent:setText(text)
+    end
 end
 
 function Reader:showControls()
@@ -129,6 +140,7 @@ function Reader:showControls()
         on_actions = function() controller:showReaderSettings(self) end,
         actions_label = "阅读设置",
         on_settings = function() controller:showGlobalSettings() end,
+        on_exit = function() controller:confirmExitToKindle() end,
     }
 end
 

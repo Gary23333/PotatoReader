@@ -11,12 +11,16 @@ local WidgetContainer = widget_class()
 local ButtonDialog = widget_class()
 local InfoMessage = widget_class()
 local InputDialog = widget_class()
+local ConfirmBox = widget_class()
 function InputDialog:getInputText() return self.input or "" end
 function InputDialog:onShowKeyboard() self.keyboard_shown = true end
 package.preload["ui/widget/container/widgetcontainer"] = function() return WidgetContainer end
 package.preload["ui/widget/buttondialog"] = function() return ButtonDialog end
 package.preload["ui/widget/infomessage"] = function() return InfoMessage end
 package.preload["ui/widget/inputdialog"] = function() return InputDialog end
+package.preload["ui/widget/confirmbox"] = function() return ConfirmBox end
+local kindle = true
+package.preload["device"] = function() return { isKindle = function() return kindle end } end
 package.preload["ui/network/manager"] = function() return { isWifiOn = function() return true end } end
 package.preload["ui/event"] = function() return { new = function(_, name, value) return { name, value } end } end
 
@@ -183,6 +187,27 @@ eq(ui.store, nil)
 -- 封面按页回填。
 view.opts.on_page_changed(1, 1, 1, view)
 eq(view.cover_updates["fanqie:a"], "/cached/a.jpg")
+
+-- A page change cancels pending work and a late callback cannot repaint it.
+local original_async, original_info = ui.library.async, source.coverInfo
+local pending, cancelled = {}, 0
+source.coverInfo = function() return { path = "/new", url = "https://example.com/cover" } end
+ui.library.async = { run = function(_, done)
+    pending[#pending + 1] = done
+    return { cancel = function() cancelled = cancelled + 1 end }
+end }
+view.opts.on_page_changed(1, 1, 2, view)
+eq(#pending, 1)
+view.opts.on_page_changed(2, 2, 2, view)
+eq(cancelled, 1)
+eq(#pending, 2)
+pending[1](true, "/stale")
+eq(view.cover_updates["fanqie:a"], "/cached/a.jpg")
+eq(#pending, 2)
+pending[2](true, "/new")
+eq(view.cover_updates["fanqie:b"], "/new")
+eq(view.cover_job, nil)
+ui.library.async, source.coverInfo = original_async, original_info
 
 -- 详情 → 三档缓存 → 对应内容源收到 20 章请求。
 local current_book = ui.library.by_source.fanqie[1]
@@ -401,3 +426,15 @@ welcome.rows[3].callback()
 check(ui.view)
 eq(settings.potatoreader_welcome_skipped, true)
 check(ui:open().opts)
+
+function UIManager:broadcastEvent(event) self.exit_event = event[1] end
+local actions = ui:showActions()
+eq(actions.rows[#actions.rows].label, "退出到 Kindle 原厂系统")
+actions.rows[#actions.rows].callback()
+eq(UIManager.exit_event, nil)
+last_shown.ok_callback()
+eq(ui.view, nil)
+eq(UIManager.exit_event, "Exit")
+kindle = false
+actions = ui:showActions()
+check(actions.rows[#actions.rows].label ~= "退出到 Kindle 原厂系统")

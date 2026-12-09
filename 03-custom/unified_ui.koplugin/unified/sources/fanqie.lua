@@ -328,9 +328,9 @@ function FanqieSource:fetchCover(book)
     if type(data) ~= "string" or data == "" then error("cover_download_failed", 0) end
     local partial = info.path .. ".part"
     local file = assert(io.open(partial, "wb"))
-    file:write(data)
-    file:close()
-    if not os.rename(partial, info.path) then
+    local written = file:write(data)
+    local closed = file:close()
+    if not written or not closed or not os.rename(partial, info.path) then
         os.remove(partial)
         error("cover_save_failed", 0)
     end

@@ -132,7 +132,15 @@ local ok, result = pcall(failed_job.work)
 failed_job.done(ok, result, ok and nil or result)
 eq(library.errors.fanqie, "offline")
 eq(library.by_source.fanqie[1].uid, "fanqie:f2", "failed refresh must retain old books")
+failed_job.done(true, {})
+eq(library.pending, 2)
+eq(library.by_source.fanqie[1].uid, "fanqie:f2")
+local cancelled_job = table.remove(jobs, 1)
+cancelled_job.opts.on_cancel()
+eq(library.pending, 1)
+eq(library.by_source.weread[1].uid, "weread:w2")
 while #jobs > 0 do local job = table.remove(jobs, 1); job.done(true, job.work()) end
+eq(library:snapshot().loading, false)
 
 -- 过期刷新回调不得覆盖新一轮数据。
 fanqie.fetchShelf = function(self) return self.books end
@@ -165,3 +173,10 @@ local progress = Library.selectBooks(input, { sort = "progress" })
 eq(progress[1].uid, "weread:b")
 local descending_titles = Library.selectBooks(input, { sort = "title", asc = false })
 eq(descending_titles[1].title, "甲书")
+local sample = { Models.book(fanqie, { id = "unread" }), Models.book(fanqie, { id = "read", progress = 0.3 }) }
+eq(Library.recentBooks(sample, 6)[1].book_id, "read")
+eq(#Library.recentBooks(sample, 6), 1)
+for i = 1, 171 do sample[#sample + 1] = Models.book(fanqie, { id = i, read_timestamp = i % 13 }) end
+local limited, sorted = Library.recentBooks(sample, 6), Library.selectBooks(sample, { sort = "recent" })
+eq(#limited, 6)
+for i = 1, 6 do eq(limited[i], sorted[i]) end

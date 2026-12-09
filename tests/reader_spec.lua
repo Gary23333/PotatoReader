@@ -29,12 +29,13 @@ local drawer
 package.preload["unified.ui.control_center"] = function() return {
     show = function(opts) drawer = opts; return opts end,
 } end
+local page_count_reads = 0
 local document = {
     file = "/mnt/us/book/chapter_x.html",
     configurable = {},
     setPageMargins = function(self, ...) self.margins = { ... } end,
     setStatusLineProp = function(self, prop) self.status = prop end,
-    getPageCount = function() return 10 end,
+    getPageCount = function() page_count_reads = page_count_reads + 1; return 10 end,
 }
 local owner = {
     document = document,
@@ -99,8 +100,12 @@ eq(drawer.actions_label, "阅读设置")
 drawer.on_settings()
 check(controller.settings)
 chrome:updateProgress(5)
-eq(chrome.progress.percentage, 0.5)
+local hidden_reads = page_count_reads
+for _ = 1, 100 do chrome:updateProgress(6) end
+eq(page_count_reads, hidden_reads)
 chrome:setBarsVisible(true)
+eq(chrome.progress.percentage, 0.6)
+eq(chrome.percent.text, "60%")
 chrome.back.dimen = { contains = function() return true end }
 eq(owner.zones.unified_reader_header.handler{ pos = { x = 30, y = 15 } }, true)
 eq(owner.closed_file, document.file)

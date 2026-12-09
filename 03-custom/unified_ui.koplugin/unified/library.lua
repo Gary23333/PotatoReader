@@ -4,12 +4,6 @@ local Models = require("unified.models")
 local Library = {}
 Library.__index = Library
 
-local function shallow_copy(list)
-    local out = {}
-    for i, value in ipairs(list or {}) do out[i] = value end
-    return out
-end
-
 local function normalize_books(source, raw_books)
     if type(raw_books) ~= "table" then return nil end
     local out = {}
@@ -125,7 +119,12 @@ function Library:refresh(opts, on_update)
     local started = false
     for _, source in ipairs(sources) do
         local work = function() return source:fetchShelf(opts.force_refresh == true) end
-        local done = function(ok, raw, err) finish_one(source, ok, raw, err) end
+        local finished = false
+        local function done(ok, raw, err)
+            if finished then return end
+            finished = true
+            finish_one(source, ok, raw, err)
+        end
         if source.local_only then
             started = true
             local ok, raw, err = pcall(work)
@@ -136,6 +135,7 @@ function Library:refresh(opts, on_update)
                 poll_interval = 0.3,
                 timeout = 60,
                 tag = "unified_ui_shelf",
+                on_cancel = function() done(false, nil, "刷新已取消") end,
             })
             if not ok then done(false, nil, err) end
         else
@@ -158,6 +158,27 @@ local function sort_value(book, key)
     if key == "progress" then return tonumber(book.progress) or 0 end
     if key == "added" then return tonumber(book.added_order) or 0 end
     return 0
+end
+
+-- Keep only the visible recent books, using the same tie-break as selectBooks.
+function Library.recentBooks(books, limit)
+    local recent = {}
+    for _, book in ipairs(books) do
+        if book.last_read_at > 0 or book.read_chapters > 0 or book.progress > 0 then
+            local pos = #recent + 1
+            while pos > 1 do
+                local prev = recent[pos - 1]
+                if prev.last_read_at > book.last_read_at
+                        or (prev.last_read_at == book.last_read_at and prev.uid <= book.uid) then break end
+                pos = pos - 1
+            end
+            if pos <= limit then
+                table.insert(recent, pos, book)
+                recent[limit + 1] = nil
+            end
+        end
+    end
+    return recent
 end
 
 function Library.selectBooks(books, opts)

@@ -203,16 +203,18 @@ function Page:update(rows, page)
     local row_h = scale(self.hero and 51 or 54)
     local per_page = math.max(1, math.floor(body_h / (row_h + 1)))
     self.per_page = per_page
-    self.pages = math.max(1, math.ceil(#self.rows / per_page))
+    local count = self.row_count or #self.rows
+    self.pages = math.max(1, math.ceil(count / per_page))
     self.page = math.max(1, math.min(page or self.page or 1, self.pages))
-    local shown = math.min(per_page, #self.rows - (self.page - 1) * per_page)
+    local shown = math.min(per_page, count - (self.page - 1) * per_page)
     for i = 1, shown do
-        local row = self.rows[(self.page - 1) * per_page + i]
+        local index = (self.page - 1) * per_page + i
+        local row = self.row_at and self.row_at(index) or self.rows[index]
         stack[#stack + 1] = self:_row(row, w, row_h)
         stack[#stack + 1] = line(w)
     end
     local residual = math.max(1, body_h - shown * (row_h + 1))
-    if #self.rows == 0 and self.empty_text then
+    if count == 0 and self.empty_text then
         stack[#stack + 1] = frame(label(self.empty_text, 18, w - scale(38), true), w, residual)
     else
         stack[#stack + 1] = blank(w, residual)

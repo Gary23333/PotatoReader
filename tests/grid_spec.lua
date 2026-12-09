@@ -60,10 +60,12 @@ for i = 1, 8 do
 end
 local selected, held = nil, nil
 local page_calls = 0
+local audiobooks_opened = 0
 local grid = BookGrid.show{
     books = books,
     on_select = function(book) selected = book end,
     on_hold = function(book) held = book end,
+    on_audiobooks = function() audiobooks_opened = audiobooks_opened + 1 end,
     on_page_changed = function() page_calls = page_calls + 1 end,
 }
 eq(grid.perpage, 6)
@@ -72,6 +74,13 @@ eq(#grid.layout, 2)
 eq(#grid.layout[1], 3)
 eq(#grid.layout[2], 3)
 eq(#grid.item_table, 8)
+local audiobook_target
+for _, target in ipairs(grid.targets) do
+    if target.key == "audiobooks" then audiobook_target = target end
+end
+check(audiobook_target ~= nil)
+grid:activate(audiobook_target.key)
+eq(audiobooks_opened, 1)
 contains(grid.item_table[1].meta, "1/100 章")
 contains(grid.item_table[1].meta, "1/100 章")
 contains(grid.item_table[1].meta, "缓存 1 章")
@@ -114,8 +123,12 @@ eq(controls_opened, 1)
 grid:onSwipe(nil, { direction = "south", pos = { y = 180 } })
 eq(controls_opened, 1)
 local closes = 0
+local cancelled = 0
+grid.cover_job = { handle = { cancel = function() cancelled = cancelled + 1 end } }
 grid._grid_opts.on_close = function() closes = closes + 1 end
 grid:onCloseWidget()
+eq(cancelled, 1)
+eq(grid.cover_job, nil)
 eq(closes, 1)
 eq(grid._closed, true)
 eq(grid:updateCover("fanqie:1", "/tmp/closed.jpg"), false)

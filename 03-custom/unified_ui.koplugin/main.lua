@@ -118,7 +118,8 @@ function UnifiedUI:_closeDialog(field)
 end
 
 function UnifiedUI:close()
-    for _, field in ipairs({ "_welcome", "_reader_settings", "_download_jobs", "_cache", "_chapters", "_detail" }) do
+    for _, field in ipairs({ "_welcome", "_reader_settings", "_download_jobs", "_cache", "_chapters", "_detail",
+            "_audiobook_settings", "_audiobook_chapters", "_audiobooks" }) do
         self:_closeDialog(field)
     end
     if self.store then self.store:close() end
@@ -176,22 +177,13 @@ function UnifiedUI:_page(field, opts)
     return page
 end
 
-function UnifiedUI:_selectedBooks()
-    if self.mode == "recent" then
-        local recent = {}
-        for _, book in ipairs(self.library:select{ sort = "recent", asc = false }) do
-            if book.last_read_at > 0 or book.read_chapters > 0 or book.progress > 0 then
-                recent[#recent + 1] = book
-                if #recent == 6 then break end
-            end
-        end
-        return recent
-    end
-    return self.library:select{
+function UnifiedUI:_selectedBooks(books)
+    if self.mode == "recent" then return Library.recentBooks(books, 6) end
+    return Library.selectBooks(books, {
         sort = self.sort_key,
         asc = self.sort_asc,
         filter = self.filter_text,
-    }
+    })
 end
 
 function UnifiedUI:_viewState(total, loading)
@@ -219,9 +211,10 @@ function UnifiedUI:_viewState(total, loading)
     return state
 end
 
-function UnifiedUI:_render(reset, loading, total)
+function UnifiedUI:_render(reset, loading, books)
     if self.view then
-        self.view:setBooks(self:_selectedBooks(), self:_viewState(total or #self.library:allBooks(), loading), reset)
+        books = books or self.library:allBooks()
+        self.view:setBooks(self:_selectedBooks(books), self:_viewState(#books, loading), reset)
     end
 end
 
@@ -345,7 +338,7 @@ function UnifiedUI:open()
     local opts = self:_viewState(#cached)
     opts.title = "PotatoReader"
     opts.keep_home = true
-    opts.books = self:_selectedBooks()
+    opts.books = self:_selectedBooks(cached)
     opts.on_select = function(book) self_ref:showBook(book) end
     opts.on_hold = opts.on_select
     opts.on_actions = function() self_ref:showActions() end
@@ -354,8 +347,10 @@ function UnifiedUI:open()
     opts.on_store = function() self_ref:showStore() end
     opts.on_shelf = function() self_ref:setMode("shelf") end
     opts.on_recent = function() self_ref:setMode("recent") end
+    opts.on_audiobooks = function() self_ref:showAudiobooks() end
     opts.on_wifi = function() self_ref:toggleWifi() end
     opts.on_settings = function() self_ref:showGlobalSettings() end
+    opts.on_exit = function() self_ref:confirmExitToKindle() end
     opts.on_page_changed = function(_, first, last, view)
         self_ref:_loadPageCovers(view, first, last)
     end
@@ -365,13 +360,17 @@ function UnifiedUI:open()
     return self.view
 end
 
+function UnifiedUI:showAudiobooks()
+    return require("unified.ui.audiobooks").show(self)
+end
+
 function UnifiedUI:refresh(force_refresh)
     self:_setup()
     if self.library:snapshot().loading then return false end
     if force_refresh then self:_render(false, true) end
     return self.library:refresh({ force_refresh = force_refresh == true }, function(books, status)
         if not self.view then return end
-        self:_render(false, status.loading, #books)
+        self:_render(false, status.loading, books)
         if (#books == 0 or force_refresh) and not status.loading then
             if next(status.errors) then
                 local _, message = next(status.errors)
@@ -403,7 +402,25 @@ function UnifiedUI:showActions()
             break
         end
     end
+    local Device = require("device")
+    if Device.isKindle and Device:isKindle() then
+        rows[#rows + 1] = {
+            label = "退出到 Kindle 原厂系统",
+            callback = after_close(function() self:confirmExitToKindle() end),
+        }
+    end
     return self:_page("_dialog", { title = "书架操作", subtitle = "PotatoReader", rows = rows })
+end
+
+function UnifiedUI:confirmExitToKindle()
+    UIManager:show(require("ui/widget/confirmbox"):new{
+        text = "退出 KOReader，返回 Kindle 原厂系统？",
+        ok_text = "退出",
+        ok_callback = function()
+            self:close()
+            UIManager:broadcastEvent(require("ui/event"):new("Exit"))
+        end,
+    })
 end
 
 function UnifiedUI:showSort()
@@ -460,7 +477,6 @@ function UnifiedUI:_onSourceChanged(source)
     self:_closeDialog("_detail")
     if self.store then self.store:close() end
     self.library:clearSource(source.id)
-    if self.view then self.view.cover_generation = (self.view.cover_generation or 0) + 1 end
     self:_render(true)
     if self.view then self:refresh(true) end
 end
@@ -687,50 +703,58 @@ end
 
 function UnifiedUI:_loadPageCovers(view, first, last)
     if not view or not self:_ownsView(view) or not view.item_table then return end
-    local books = {}
-    for i = first, last do
-        local entry = view.item_table[i]
-        if entry and entry.book then books[#books + 1] = entry.book end
-    end
-    if #books == 0 then return end
-    view.cover_generation = (view.cover_generation or 0) + 1
-    local generation = view.cover_generation
-    UIManager:scheduleIn(0.2, function() self:_loadNextCover(view, books, 1, generation) end)
+    local previous = view.cover_job
+    view.cover_job = nil
+    if previous and previous.handle then previous.handle.cancel() end
+    local job = { missing = {}, index = 1 }
+    view.cover_job = job
+
+    -- Resolve this page's local images before queueing any network work.
+    UIManager:scheduleIn(0.2, function()
+        if view.cover_job ~= job or not self:_ownsView(view) then return end
+        for i = first, last do
+            local entry = view.item_table[i]
+            local book = entry and entry.book
+            local source = book and self:_sourceFor(book)
+            if source and source.coverInfo and source.fetchCover then
+                local ok, info = pcall(source.coverInfo, source, book)
+                if ok and info and info.path then
+                    if info.cached then
+                        view:updateCover(book.uid, info.path)
+                    elseif info.url and info.url ~= "" then
+                        job.missing[#job.missing + 1] = book
+                    end
+                end
+            end
+        end
+        self:_loadNextCover(view, job)
+    end)
 end
 
-function UnifiedUI:_loadNextCover(view, books, index, generation)
-    if generation ~= view.cover_generation or not self:_ownsView(view) or index > #books then return end
-    local book = books[index]
-    local source = self:_sourceFor(book)
-    if not source or type(source.coverInfo) ~= "function" or type(source.fetchCover) ~= "function" then
-        UIManager:scheduleIn(0, function() self:_loadNextCover(view, books, index + 1, generation) end)
-        return
-    end
-    local ok, info = pcall(source.coverInfo, source, book)
-    if ok and info and info.cached and info.path then
-        book.cover_path = info.path
-        view:updateCover(book.uid, info.path)
-        UIManager:scheduleIn(0.05, function() self:_loadNextCover(view, books, index + 1, generation) end)
-        return
-    end
-    if not ok or not info or not info.path or not info.url then
-        UIManager:scheduleIn(0.05, function() self:_loadNextCover(view, books, index + 1, generation) end)
-        return
-    end
+function UnifiedUI:_loadNextCover(view, job)
+    if view.cover_job ~= job or not self:_ownsView(view) then return end
+    local book = job.missing[job.index]
     local async = self.library.async
-    if not async or type(async.run) ~= "function" then return end
-    local self_ref = self
-    async.run(function() return source:fetchCover(book) end, function(success, path)
-        if success and path then
-            book.cover_path = path
-            if self_ref:_ownsView(view) and generation == view.cover_generation then view:updateCover(book.uid, path) end
-        end
-        if self_ref:_ownsView(view) and generation == view.cover_generation then
-            UIManager:scheduleIn(0.05, function()
-                self_ref:_loadNextCover(view, books, index + 1, generation)
-            end)
-        end
-    end, { poll_interval = 0.125, timeout = 30, tag = "unified_ui_covers" })
+    if not book or not async or not async.run then
+        view.cover_job = nil
+        return
+    end
+    local source = self:_sourceFor(book)
+    local function complete(success, path)
+        if view.cover_job ~= job or not self:_ownsView(view) then return end
+        job.handle = nil
+        if success and path then view:updateCover(book.uid, path) end
+        job.index = job.index + 1
+        UIManager:scheduleIn(0.05, function() self:_loadNextCover(view, job) end)
+    end
+    local index = job.index
+    local ok, handle = pcall(async.run, function() return source:fetchCover(book) end, complete,
+        { poll_interval = 0.125, timeout = 30, tag = "unified_ui_covers" })
+    if not ok then
+        complete(false)
+    elseif job.index == index and type(handle) == "table" and type(handle.cancel) == "function" then
+        job.handle = handle
+    end
 end
 
 function UnifiedUI:addToMainMenu(menu_items)

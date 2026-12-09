@@ -257,6 +257,9 @@ function BookGrid:_dock(width, height)
         { "store", "store", "书城" }, { "shelf", "library", "书架" },
         { "recent", "clock", "最近" }, { "wifi", "wifi", self.wifi_on and "Wi-Fi" or "Wi-Fi 关" },
     }
+    if self._grid_opts.on_audiobooks then
+        table.insert(tabs, 4, { "audiobooks", "headphones", "有声书" })
+    end
     local row = HorizontalGroup:new{ align = "center" }
     for i, tab in ipairs(tabs) do
         local slot = math.floor(i * width / #tabs) - math.floor((i - 1) * width / #tabs)
@@ -272,7 +275,14 @@ function BookGrid:_dock(width, height)
     return row
 end
 
+function BookGrid:_cancelCovers()
+    local job = self.cover_job
+    self.cover_job = nil
+    if job and job.handle then job.handle.cancel() end
+end
+
 function BookGrid:updateItems(notify)
+    if notify ~= false then self:_cancelCovers() end
     if self[1] then self[1]:free() end
     self.targets = {}
     self.perpage = self.COLS * self.ROWS
@@ -386,6 +396,7 @@ function BookGrid:showControlCenter()
     local ok, panel = pcall(function()
         return require("unified.ui.control_center").show{
             on_actions = opts.on_actions, on_settings = opts.on_settings,
+            on_exit = opts.on_exit,
             actions_label = opts.actions_label,
         }
     end)
@@ -403,6 +414,7 @@ end
 
 function BookGrid:onCloseWidget()
     self._closed = true
+    self:_cancelCovers()
     if self._grid_opts.on_close then
         local callback = self._grid_opts.on_close
         self._grid_opts.on_close = nil
