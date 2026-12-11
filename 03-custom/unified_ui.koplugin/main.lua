@@ -316,6 +316,49 @@ end
 function UnifiedUI:onNetworkConnected()
     if self.view then self.view:setWifi(NetworkMgr:isWifiOn()) end
     if self.store and self.store.view then self.store.view:setWifi(NetworkMgr:isWifiOn()) end
+    self:followCache()
+end
+
+local FOLLOW_CACHE = "potatoreader_follow_cache"
+local FOLLOW_CACHE_AT = "potatoreader_follow_cache_at"
+local FOLLOW_CACHE_COUNT = 10
+local FOLLOW_CACHE_INTERVAL = 6 * 3600
+
+function UnifiedUI:followCacheEnabled()
+    return G_reader_settings:readSetting(FOLLOW_CACHE) == true
+end
+
+function UnifiedUI:setFollowCache(enabled)
+    G_reader_settings:saveSetting(FOLLOW_CACHE, enabled == true)
+    G_reader_settings:flush()
+end
+
+--- 追更缓存：开启后，连上 Wi-Fi 时自动缓存「正在读的那本书」后续 10 章。
+--- 默认关闭；同一本书 6 小时内只触发一次；已读完的书不缓存；静默进行，进度可在「缓存任务」查看。
+function UnifiedUI:followCache()
+    if not self:followCacheEnabled() or not NetworkMgr:isWifiOn() then return false end
+    self:_setup()
+    local recent = Library.recentBooks(self.library:allBooks(), 1)[1]
+    if not recent then return false end
+    local fraction = Models.progressFraction(recent)
+    if fraction and fraction >= 1 then return false end
+    local source = self:_sourceFor(recent)
+    if not source or type(source.cacheBook) ~= "function" then return false end
+    local stamps = G_reader_settings:readSetting(FOLLOW_CACHE_AT)
+    if type(stamps) ~= "table" then stamps = {} end
+    local now = os.time()
+    if stamps[recent.uid] and now - stamps[recent.uid] < FOLLOW_CACHE_INTERVAL then return false end
+    local request = Models.cacheRequest(recent, FOLLOW_CACHE_COUNT)
+    if not request then return false end
+    stamps[recent.uid] = now
+    G_reader_settings:saveSetting(FOLLOW_CACHE_AT, stamps)
+    G_reader_settings:flush()
+    -- 等网络稳定几秒再开始，别和刚恢复的同步抢带宽。
+    UIManager:scheduleIn(5, function()
+        local ok, err = self.cache_service:execute(request)
+        if not ok then logger.warn("[unified_ui] follow cache failed:", tostring(err)) end
+    end)
+    return true
 end
 
 UnifiedUI.onNetworkDisconnected = UnifiedUI.onNetworkConnected
@@ -497,6 +540,19 @@ function UnifiedUI:showActions()
     for _, source in ipairs(self.registry:list(true)) do
         if type(source.downloadJobs) == "function" then
             rows[#rows + 1] = { label = "缓存任务", callback = after_close(function() self:showDownloadJobs() end) }
+            break
+        end
+    end
+    for _, source in ipairs(self.registry:list(true)) do
+        if type(source.cacheBook) == "function" then
+            rows[#rows + 1] = {
+                label = "追更缓存", hint = self:followCacheEnabled() and "开" or "关",
+                subtitle = "连上 Wi-Fi 时自动缓存正在读的书后续 10 章",
+                callback = after_close(function()
+                    self:setFollowCache(not self:followCacheEnabled())
+                    self:showActions()
+                end),
+            }
             break
         end
     end

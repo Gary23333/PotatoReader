@@ -220,3 +220,26 @@ do
     eq(by_recent[2].uid, books[2].uid)
     eq(by_recent[3].uid, books[1].uid)
 end
+
+-- 夜间反色沿用 KOReader 的开关。
+do
+    local broadcasts = {}
+    local screen = { night_mode = false }
+    package.loaded["device"] = { screen = screen }
+    package.loaded["ui/uimanager"] = { broadcastEvent = function(_, event) broadcasts[#broadcasts + 1] = event end }
+    package.loaded["ui/event"] = { new = function(_, name) return name end }
+    package.loaded["unified.night_mode"] = nil
+    local NightMode = require("unified.night_mode")
+    eq(NightMode.isOn(), false)
+    eq(NightMode.toggle(), true)
+    eq(broadcasts[1], "ToggleNightMode")
+    screen.night_mode = true
+    eq(NightMode.isOn(), true)
+    eq(NightMode.toggle(), false)
+    eq(#broadcasts, 2)
+    screen.night_mode = nil
+    G_reader_settings = { isTrue = function(_, key) return key == "night_mode" end }
+    eq(NightMode.isOn(), true)
+    package.loaded["device"], package.loaded["ui/uimanager"], package.loaded["ui/event"] = nil, nil, nil
+    package.loaded["unified.night_mode"] = nil
+end

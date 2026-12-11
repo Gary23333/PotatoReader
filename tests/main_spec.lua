@@ -110,6 +110,7 @@ function Grid.show(opts)
         self.state = state
         rebuild(books)
     end
+    function view:setWifi(on) self.wifi = on end
     function view:updateCover(uid, path)
         self.cover_updates[uid] = path
         return true
@@ -375,6 +376,43 @@ eq(view.mini, nil)
 Player.summary = real_summary
 view.setMiniPlayer = nil
 eq(ui:refreshMiniPlayer(), false)
+
+-- 追更缓存：默认关闭；开启后连上 Wi-Fi 才缓存最近在读那本书的后续 10 章。
+eq(ui:followCacheEnabled(), false)
+source.cache_uid, source.cache_count = nil, nil
+eq(ui:followCache(), false)
+eq(source.cache_uid, nil, "默认不缓存")
+ui:showActions()
+local follow_row
+for _, row in ipairs(ui._dialog.rows) do if row.label == "追更缓存" then follow_row = row end end
+check(follow_row ~= nil)
+eq(follow_row.hint, "关")
+follow_row.callback()
+eq(ui:followCacheEnabled(), true)
+eq(ui._dialog.rows[#ui._dialog.rows - 1].hint == "开" or ui._dialog.rows[#ui._dialog.rows].hint == "开", true)
+ui:_closeDialog("_dialog")
+eq(ui:followCache(), true)
+eq(source.cache_count, 10)
+check(source.cache_uid ~= nil)
+local followed = source.cache_uid
+source.cache_uid, source.cache_count = nil, nil
+eq(ui:followCache(), false, "6 小时内不重复")
+eq(source.cache_uid, nil)
+settings.potatoreader_follow_cache_at[followed] = os.time() - 7 * 3600
+ui:onNetworkConnected()
+eq(source.cache_uid, followed, "连上网络时触发")
+eq(source.cache_count, 10)
+-- 关掉后不再触发；读完的书不缓存。
+source.cache_uid = nil
+settings.potatoreader_follow_cache_at = {}
+ui:setFollowCache(false)
+eq(ui:followCache(), false)
+ui:setFollowCache(true)
+local recent_book = require("unified.library").recentBooks(ui.library:allBooks(), 1)[1]
+recent_book.progress = 1
+eq(ui:followCache(), false)
+recent_book.progress = 0
+ui:setFollowCache(false)
 
 -- 排序与搜索。
 ui:open()

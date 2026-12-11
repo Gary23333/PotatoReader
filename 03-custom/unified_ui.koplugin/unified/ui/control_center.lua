@@ -118,7 +118,7 @@ function Panel:init()
     local inner = width - 2 * padding
     local has_bluetooth_panel = self.on_bluetooth and Device.isKindle and Device:isKindle()
     local count = 2 + (self.on_actions and 1 or 0) + (Device:canSuspend() and 1 or 0)
-        + (self.on_settings and 1 or 0) + (has_bluetooth_panel and 1 or 0) + (self.on_audiobooks and 1 or 0)
+        + (self.on_settings and 1 or 0) + (has_bluetooth_panel and 1 or 0) + (self.on_audiobooks and 1 or 0) + 1
     local slot_width = math.floor(inner / count)
     local tile_size = math.min(size(58), slot_width - size(6))
 
@@ -153,6 +153,12 @@ function Panel:init()
     if self.on_settings then
         self:_addAction(row, { icon = "settings", text = "全局设置", callback = self.on_settings }, slot_width, tile_size)
     end
+    local NightMode = require("unified.night_mode")
+    self:_addAction(row, { icon = "night", text = "夜间", active = NightMode.isOn(), callback = function()
+        -- 反色会重绘整个屏幕，先收起面板再切换，避免残影。
+        self:onClose()
+        UIManager:nextTick(NightMode.toggle)
+    end }, slot_width, tile_size)
     self:_addAction(row, { icon = "refresh", text = "全刷", callback = function()
         UIManager:setDirty(nil, "full")
     end }, slot_width, tile_size)
