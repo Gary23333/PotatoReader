@@ -356,8 +356,9 @@ function UnifiedUI:open()
     opts.title = "PotatoReader"
     opts.keep_home = true
     opts.books = self:_selectedBooks(cached)
-    opts.on_select = function(book) self_ref:showBook(book) end
-    opts.on_hold = opts.on_select
+    -- 读过的书点按直接续读，长按看详情；没读过的书两种手势都进详情。
+    opts.on_select = function(book) self_ref:openFromShelf(book) end
+    opts.on_hold = function(book) self_ref:showBook(book) end
     opts.on_actions = function() self_ref:showActions() end
     opts.on_refresh = function() self_ref:refresh(true) end
     opts.on_sort = function() self_ref:showSort() end
@@ -579,6 +580,24 @@ end
 
 function UnifiedUI:_sourceFor(book)
     return book and self.registry:get(book.source) or nil
+end
+
+local TAP_HINT_SHOWN = "potatoreader_tap_hint_shown"
+
+--- 书架上点按一本书：已有阅读记录就直接续读，省掉详情页这一步。
+function UnifiedUI:openFromShelf(book)
+    local source = self:_sourceFor(book)
+    if not (source and type(source.openBook) == "function" and Models.hasReadingHistory(book)) then
+        return self:showBook(book)
+    end
+    if not G_reader_settings:readSetting(TAP_HINT_SHOWN) then
+        G_reader_settings:saveSetting(TAP_HINT_SHOWN, true)
+        G_reader_settings:flush()
+        self:_showInfo("点按封面继续阅读，长按查看详情、目录和缓存", 4)
+    end
+    local ok, err = source:openBook(book)
+    if not ok then self:_showInfo("无法打开书籍：" .. Errors.text(err)) end
+    return ok
 end
 
 function UnifiedUI:showBook(book, in_store)

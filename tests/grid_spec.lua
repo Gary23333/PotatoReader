@@ -34,6 +34,7 @@ local stubs = {
     ["ui/widget/horizontalgroup"] = widget_class(Base),
     ["ui/widget/horizontalspan"] = widget_class(Base),
     ["ui/widget/imagewidget"] = widget_class(Base),
+    ["ui/widget/overlapgroup"] = widget_class(Base),
     ["ui/widget/container/inputcontainer"] = InputContainer,
     ["ui/widget/textwidget"] = widget_class(Base),
     ["ui/widget/verticalgroup"] = VerticalGroup,

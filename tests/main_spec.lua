@@ -213,7 +213,38 @@ ui.library.async, source.coverInfo = original_async, original_info
 local current_book = ui.library.by_source.fanqie[1]
 function source:audioCatalog() return {} end
 function source:audioText() return "" end
+
+-- 读过的书：点按直接续读（首次提示一次），长按进详情。
+source.opened = nil
+eq(ui._detail, nil)
 view.opts.on_select(current_book)
+eq(source.opened, current_book.raw)
+eq(ui._detail, nil)
+contains(last_shown.text, "长按查看详情")
+eq(settings.potatoreader_tap_hint_shown, true)
+_G.last_shown = nil
+source.opened = nil
+view.opts.on_select(current_book)
+eq(source.opened, current_book.raw)
+eq(last_shown, nil, "提示只出现一次")
+-- 打开失败给出中文原因。
+local open_book_ok = source.openBook
+function source:openBook() return nil, "fanqie_unavailable" end
+view.opts.on_select(current_book)
+eq(last_shown.text, "无法打开书籍：西红柿内容插件未安装或未启用")
+source.openBook = open_book_ok
+-- 没有阅读记录的书两种手势都进详情。
+local fresh = source:normalizeBook({ id = "fresh", title = "新书" })
+source.opened = nil
+view.opts.on_select(fresh)
+eq(source.opened, nil)
+check(ui._detail ~= nil)
+ui:_closeDialog("_detail")
+view.opts.on_hold(fresh)
+check(ui._detail ~= nil)
+ui:_closeDialog("_detail")
+
+view.opts.on_hold(current_book)
 local detail = ui._detail
 check(detail ~= nil)
 eq(detail.rows[#detail.rows].label,"生成有声书")

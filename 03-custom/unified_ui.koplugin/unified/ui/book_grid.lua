@@ -10,6 +10,7 @@ local HorizontalGroup = require("ui/widget/horizontalgroup")
 local HorizontalSpan = require("ui/widget/horizontalspan")
 local ImageWidget = require("ui/widget/imagewidget")
 local InputContainer = require("ui/widget/container/inputcontainer")
+local OverlapGroup = require("ui/widget/overlapgroup")
 local TextWidget = require("ui/widget/textwidget")
 local UIManager = require("ui/uimanager")
 local VerticalGroup = require("ui/widget/verticalgroup")
@@ -63,15 +64,58 @@ local function spacer(height)
     return VerticalSpan:new{ width = height }
 end
 
-local function hit(widget, pos)
-    return widget.dimen and widget.dimen:contains(pos)
+-- slop 向外扩大命中区域（l/r/u/d），让显示很小的按钮也有足够的触控面积。
+local function hit(widget, pos, slop)
+    local dimen = widget.dimen
+    if not dimen then return false end
+    if not slop then return dimen:contains(pos) end
+    return pos.x >= dimen.x - (slop.l or 0) and pos.x < dimen.x + dimen.w + (slop.r or 0)
+        and pos.y >= dimen.y - (slop.u or 0) and pos.y < dimen.y + dimen.h + (slop.d or 0)
+end
+
+-- 书名最多两行：先按宽度二分出第一行能放下的字数，剩余部分自动省略。
+local TITLE_SIZE = 15
+local function titleLines(value, width)
+    local whole = text(value, TITLE_SIZE, { bold = true })
+    local fits = whole:getSize().w <= width
+    local height = whole:getSize().h or 0
+    whole:free()
+    if fits then
+        return { text(value, TITLE_SIZE, { bold = true, width = width }) }, height
+    end
+    local chars = {}
+    for ch in tostring(value):gmatch("[%z\1-\127\194-\244][\128-\191]*") do chars[#chars + 1] = ch end
+    local low, high, best = 1, #chars - 1, 1
+    while low <= high do
+        local mid = math.floor((low + high) / 2)
+        local probe = text(table.concat(chars, "", 1, mid), TITLE_SIZE, { bold = true })
+        local ok = probe:getSize().w <= width
+        probe:free()
+        if ok then best, low = mid, mid + 1 else high = mid - 1 end
+    end
+    return {
+        text(table.concat(chars, "", 1, best), TITLE_SIZE, { bold = true, width = width }),
+        text(table.concat(chars, "", best + 1), TITLE_SIZE, { bold = true, width = width }),
+    }, height
+end
+
+-- 封面下方的细进度条：已读部分为黑色，墨水屏上也清晰。没有进度时只占位，保持行高一致。
+local function progressBar(width, fraction)
+    local height = scale(3)
+    if not fraction or fraction <= 0 then return spacer(height) end
+    local filled = math.max(0, math.min(width, math.floor(width * fraction + 0.5)))
+    local bar = HorizontalGroup:new{ align = "center" }
+    if filled > 0 then bar[#bar + 1] = strip(filled, height, BLACK) end
+    if filled < width then bar[#bar + 1] = strip(width - filled, height, PAPER) end
+    return bar
 end
 
 function BookGrid.metrics(width, height)
     local pad, gap, row_gap = scale(21), scale(13), scale(12)
     local slot_w = math.max(1, math.floor((width - 2 * pad - (BookGrid.COLS - 1) * gap) / BookGrid.COLS))
     local cell_h = math.max(1, math.floor((height - row_gap) / BookGrid.ROWS))
-    local cover_h = math.max(1, cell_h - scale(48))
+    -- 封面下方依次是进度条、两行书名和一行进度说明。
+    local cover_h = math.max(1, cell_h - scale(66))
     local cover_w = math.min(slot_w - 2, math.max(1, math.floor(cover_h / 1.39)))
     cover_h = math.max(1, math.min(cover_h, math.floor(cover_w * 1.39)))
     return {
@@ -93,10 +137,20 @@ local function makeCover(entry, metrics)
         local source = text(entry.source_name, 13, { color = MUTED })
         cover = VerticalGroup:new{ align = "center", title, spacer(scale(9)), source }
     end
-    return FrameContainer:new{
+    local frame = FrameContainer:new{
         bordersize = 1, color = DIVIDER, padding = 0, margin = 0,
         background = entry.cover_path and WHITE or PAPER,
         CenterContainer:new{ dimen = Geom:new{ w = metrics.cover_w, h = metrics.cover_h }, cover },
+    }
+    if not entry.badge then return frame end
+    -- 右上角的状态角标（例如「更新」）：白底黑框，不依赖反色文字。
+    local pill = FrameContainer:new{
+        bordersize = 1, color = BLACK, padding = scale(2), margin = 0, background = WHITE,
+        text(entry.badge, 12, { bold = true }),
+    }
+    pill.overlap_align = "right"
+    return OverlapGroup:new{
+        dimen = Geom:new{ w = metrics.cover_w + 2, h = metrics.cover_h + 2 }, frame, pill,
     }
 end
 
@@ -108,9 +162,16 @@ function BookGrid.buildEntries(books, opts)
         if not opts.book_meta and current.cache_count and current.cache_count > 0 then
             meta = meta .. " · 缓存 " .. tostring(current.cache_count) .. " 章"
         end
+        -- 角标和进度条只属于书架里的书；书城里的书没有阅读进度。
+        local badge, fraction
+        if not opts.book_meta then
+            if Models.statusText(current) == "更新" then badge = "更新" end
+            fraction = Models.progressFraction(current)
+        end
         entries[#entries + 1] = {
             uid = current.uid, title = current.title, cover_path = current.cover_path,
             source_name = current.source_name or "", meta = meta, book = current,
+            badge = badge, fraction = fraction,
             on_tap = function() if opts.on_select then opts.on_select(current) end end,
             on_hold = function() if opts.on_hold then opts.on_hold(current) end end,
         }
@@ -118,9 +179,9 @@ function BookGrid.buildEntries(books, opts)
     return entries
 end
 
-function BookGrid:_button(key, child, width, height, background)
+function BookGrid:_button(key, child, width, height, background, slop)
     local target = box(child, width, height, background)
-    self.targets[#self.targets + 1] = { key = key, widget = target }
+    self.targets[#self.targets + 1] = { key = key, widget = target, slop = slop }
     return target
 end
 
@@ -152,7 +213,9 @@ function BookGrid:_header(width, heights)
     local tools_width = scale(76)
     local tools
     if self.mode == "shelf" then
-        tools = self:_button("sort", text("排序", 14), tools_width, heights.meta)
+        -- 命中区域向左盖住「最近阅读 · 倒序」，上下各多 6 像素，整行都能点开排序。
+        tools = self:_button("sort", text("排序", 14), tools_width, heights.meta, nil,
+            { l = width - pad - tools_width, u = scale(6), d = scale(6) })
     elseif self.mode == "store" then
         tools = HorizontalGroup:new{
             align = "center", self:_button("refresh", text("刷新", 14), tools_width, heights.meta),
@@ -209,13 +272,17 @@ function BookGrid:_grid(width, height, first)
                 local cover_slot = CenterContainer:new{
                     dimen = Geom:new{ w = metrics.slot_w, h = metrics.cover_h + 2 }, cover,
                 }
+                local lines, line_h = titleLines(entry.title, metrics.slot_w - scale(6))
                 local stack = VerticalGroup:new{
                     align = "center",
-                    cover_slot, spacer(scale(7)),
-                    text(entry.title, 16, { bold = true, width = metrics.slot_w - scale(6) }),
-                    spacer(scale(3)),
-                    text(entry.meta, 12, { color = MUTED, width = metrics.slot_w - scale(6) }),
+                    cover_slot, spacer(scale(3)),
+                    progressBar(metrics.cover_w + 2, entry.fraction), spacer(scale(3)),
+                    lines[1],
                 }
+                -- 单行书名也预留第二行的高度，让同一行的进度说明对齐。
+                if lines[2] then stack[#stack + 1] = lines[2] else stack[#stack + 1] = spacer(line_h) end
+                stack[#stack + 1] = spacer(scale(2))
+                stack[#stack + 1] = text(entry.meta, 12, { color = MUTED, width = metrics.slot_w - scale(6) })
                 local target = box(stack, metrics.slot_w, metrics.cell_h)
                 local cell = { entry = entry, target = target, cover_slot = cover_slot }
                 row[#row + 1] = target
@@ -237,17 +304,26 @@ function BookGrid:_pages(width, height, first, last)
     local side = scale(70)
     local can_page = self.page_num > 1 or self.has_more
     local position = #self.item_table > 0 and string.format("%d–%d / %d 本", first, last, #self.item_table) or ""
+    -- 翻页按钮只有 32 像素高，向上多给 10 像素命中区域（向下是分割线和底栏，不扩）。
+    local slop = { u = scale(10), l = scale(6), r = scale(6) }
     if can_page then
-        bar[1] = self:_button("previous", text("‹", 24, { color = self.page > 1 and BLACK or MUTED }), side, height)
+        bar[1] = self:_button("previous", text("‹", 24, { color = self.page > 1 and BLACK or MUTED }),
+            side, height, nil, slop)
     else
         bar[1] = HorizontalSpan:new{ width = side }
     end
-    bar[2] = box(text(position, 13, { color = MUTED }), width - 2 * side, height)
+    local label = text(position, 13, { color = MUTED })
+    if self.page_num > 1 then
+        -- 点页码可以直接跳页：藏书多时不必连续翻页。
+        bar[2] = self:_button("jump", label, width - 2 * side, height, nil, { u = scale(10) })
+    else
+        bar[2] = box(label, width - 2 * side, height)
+    end
     if can_page then
         local more = self.page == self.page_num and self.has_more
         local caption = more and "更多 ›" or "›"
         bar[3] = self:_button("next", text(caption, more and 14 or 24,
-            { color = (self.page < self.page_num or more) and BLACK or MUTED }), side, height)
+            { color = (self.page < self.page_num or more) and BLACK or MUTED }), side, height, nil, slop)
     end
     return box(bar, width, height)
 end
@@ -349,8 +425,30 @@ function BookGrid:goToPage(page)
     return true
 end
 
+function BookGrid:showPageJump()
+    if self.page_num <= 1 then return end
+    local InputDialog = require("ui/widget/inputdialog")
+    local dialog
+    dialog = InputDialog:new{
+        title = string.format("跳到第几页（1–%d）", self.page_num),
+        input = tostring(self.page), input_type = "number",
+        buttons = {{
+            { text = "取消", callback = function() UIManager:close(dialog) end },
+            { text = "跳转", is_enter_default = true, callback = function()
+                local target = tonumber(dialog:getInputText())
+                UIManager:close(dialog)
+                if target then self:goToPage(math.min(self.page_num, math.floor(target))) end
+            end },
+        }},
+    }
+    UIManager:show(dialog)
+    dialog:onShowKeyboard()
+    return dialog
+end
+
 function BookGrid:activate(key)
     if key == "controls" then self:showControlCenter(); return true end
+    if key == "jump" then self:showPageJump(); return true end
     if key == "previous" then self:goToPage(self.page - 1); return true end
     if key == "next" then self:goToPage(self.page + 1); return true end
     local callback = self._grid_opts["on_" .. key]
@@ -360,7 +458,7 @@ end
 
 function BookGrid:onShelfTap(_, gesture)
     for _, target in ipairs(self.targets) do
-        if hit(target.widget, gesture.pos) then return self:activate(target.key) end
+        if hit(target.widget, gesture.pos, target.slop) then return self:activate(target.key) end
     end
     for _, row in ipairs(self.layout) do
         for _, cell in ipairs(row) do

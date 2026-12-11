@@ -101,6 +101,24 @@ function Models.progressText(book)
     return "尚未阅读"
 end
 
+--- 0–1 的阅读进度，用于封面下方的进度条；没有进度时返回 nil。
+function Models.progressFraction(book)
+    if type(book) ~= "table" then return nil end
+    local total = math.max(0, integer(book.total_chapters, 0))
+    local read = math.max(0, integer(book.read_chapters, 0))
+    if total > 0 and read > 0 then return math.min(1, read / total) end
+    local progress = number(book.progress, 0)
+    if progress > 0 then return math.min(1, progress) end
+    return nil
+end
+
+--- 这本书是否已有阅读记录。点按封面时据此决定直接续读还是先看详情。
+function Models.hasReadingHistory(book)
+    if type(book) ~= "table" then return false end
+    return number(book.read_chapters, 0) > 0 or number(book.progress, 0) > 0
+        or number(book.last_read_at, 0) > 0
+end
+
 function Models.statusText(book)
     if type(book) ~= "table" then return "" end
     if book.is_completed then return "已完结" end
