@@ -331,6 +331,22 @@ end
 eq(table.concat(listened, "|"), "plain|follow|audiobooks|generated")
 ui.showPlainTTS, ui.showAudiobooks, ui.showGeneratedAudio = nil, nil, nil
 
+-- 书架播放条跟随播放状态。
+local Player = require("unified.ui.now_playing")
+local real_summary = Player.summary
+view = ui.view
+view.mini = "unset"
+function view:setMiniPlayer(value) self.mini = value; return true end
+Player.summary = function() return "正在播放 · 第一段" end
+eq(ui:refreshMiniPlayer(), true)
+eq(view.mini, "正在播放 · 第一段")
+Player.summary = function() return nil end
+ui:refreshMiniPlayer()
+eq(view.mini, nil)
+Player.summary = real_summary
+view.setMiniPlayer = nil
+eq(ui:refreshMiniPlayer(), false)
+
 -- 排序与搜索。
 ui:open()
 view = ui.view

@@ -131,7 +131,7 @@ end
 function UnifiedUI:close()
     self:closePlainTTS()
     for _, field in ipairs({ "_welcome", "_listen", "_reader_settings", "_download_jobs", "_cache", "_chapters", "_detail",
-            "_bluetooth", "_audio_queue", "_audio_player", "_audio_browser", "_audio_resume",
+            "_bluetooth", "_audio_queue", "_sleep_timer", "_audio_player", "_audio_browser", "_audio_resume",
             "_edition", "_generated_chapters", "_generated", "_generate_book",
             "_audiobook_settings", "_audiobook_chapters", "_audiobooks" }) do
         self:_closeDialog(field)
@@ -188,6 +188,8 @@ function UnifiedUI:_page(field, opts)
     self:_closeDialog(field)
     opts.on_close = function(view)
         if self[field] == view then self[field] = nil end
+        -- 播放页等关闭后回到书架，播放条要立即反映当前状态。
+        if self.refreshMiniPlayer then self:refreshMiniPlayer() end
     end
     local page = require("unified.ui.page").show(opts)
     self[field] = page
@@ -374,9 +376,18 @@ function UnifiedUI:open()
         self_ref:_loadPageCovers(view, first, last)
     end
     opts.on_close = function() self_ref.view = nil end
+    opts.on_mini_player = function() require("unified.ui.now_playing").show(self_ref) end
+    opts.mini_player = require("unified.ui.now_playing").summary(self)
     self.view = BookGrid.show(opts)
     self:refresh(false)
     return self.view
+end
+
+--- 书架底部的「正在播放」条跟随播放状态：开始、暂停、停止、定时关闭后都会同步。
+function UnifiedUI:refreshMiniPlayer()
+    local view = self.view
+    if not view or not view.setMiniPlayer then return false end
+    return view:setMiniPlayer(require("unified.ui.now_playing").summary(self))
 end
 
 function UnifiedUI:showAudiobooks(book)

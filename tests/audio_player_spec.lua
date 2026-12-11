@@ -1,6 +1,10 @@
 local manager=install_common_stubs()
 local queue={}
-function manager:scheduleIn(_,fn) queue[#queue+1]=fn end
+local delays={}
+function manager:scheduleIn(delay,fn) queue[#queue+1]=fn; delays[fn]=delay end
+function manager:unschedule(fn)
+    for i=#queue,1,-1 do if queue[i]==fn then table.remove(queue,i) end end
+end
 local function tick() table.remove(queue,1)() end
 local stored={}
 G_reader_settings={readSetting=function(_,k) return stored[k] end,saveSetting=function(_,k,v) stored[k]=v end,flush=function() end}
@@ -90,7 +94,66 @@ tick()
 eq(#queue,0)
 contains(P.summary(controller),"第一段")
 p=P.show(controller)
+eq(p.rows[7].label,"睡眠定时")
+eq(p.rows[7].hint,"关")
+
+-- 睡眠定时：选 30 分钟后到点自动停止，并更新书架播放条。
+local mini_refreshes=0
+function controller:refreshMiniPlayer() mini_refreshes=mini_refreshes+1 end
+local before=#queue
 p.rows[7].callback()
+local menu=controller._sleep_timer
+eq(#menu.rows,3)
+eq(menu.rows[2].label,"30 分钟后停止")
+menu.rows[2].callback()
+eq(controller._sleep_timer,nil,"选择后菜单关闭")
+contains(controller.message,"30 分钟")
+local timer=controller.sleep_timer
+check(timer~=nil)
+eq(delays[timer.fire],1800)
+eq(P.sleepRemaining(controller)>=1799,true)
+eq(p.rows[7].hint:find("剩 30 分钟",1,true)~=nil,true)
+-- 重新设置会取消旧的定时。
+P.setSleepTimer(controller,15)
+eq(delays[timer.fire]~=nil,true)
+local queued=0
+for _,fn in ipairs(queue) do if fn==timer.fire then queued=queued+1 end end
+eq(queued,0,"旧定时已取消")
+-- 菜单里出现「关闭」；关闭后不再触发。
+P.showSleepMenu(controller)
+eq(controller._sleep_timer.rows[4].label,"关闭睡眠定时")
+controller._sleep_timer.rows[4].callback()
+eq(controller.sleep_timer,nil)
+contains(controller.message,"已关闭")
+eq(P.sleepRemaining(controller),nil)
+-- 到点：停止播放、关闭播放器页面、提示、刷新播放条。
+P.setSleepTimer(controller,1)
+local fire=controller.sleep_timer.fire
+fire()
+eq(media.state,"stopped")
+eq(P.current(controller),nil)
+eq(controller.sleep_timer,nil)
+contains(controller.message,"睡眠定时已到")
+eq(controller._audio_player,nil)
+check(mini_refreshes>=1)
+-- 没有播放时到点不报错，也不再提示。
+controller.message=nil
+P.setSleepTimer(controller,1)
+controller.sleep_timer.fire()
+eq(controller.message,nil)
+-- 手动停止播放会取消定时。
+check(P.start(controller,player,"/1.mp3",files,"测试",0,"/"))
+P.setSleepTimer(controller,60)
+check(P.stopPlayback(controller))
+eq(controller.sleep_timer,nil)
+eq(P.stopPlayback(controller),false)
+while #queue>0 do table.remove(queue,1) end
+P.cancelSleepTimer(controller)
+media.state="playing"; media.playlist_files=files
+controller.audio_session={media=media,files=files,player=player,title="测试"}
+controller:_closeDialog("_audio_player")
+p=P.show(controller)
+p.rows[8].callback()
 eq(media.state,"stopped")
 eq(P.current(controller),nil)
 tick()

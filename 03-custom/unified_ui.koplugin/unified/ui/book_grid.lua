@@ -351,6 +351,24 @@ function BookGrid:_dock(width, height)
     return row
 end
 
+-- 底栏上方的播放条：有声音在播放时常驻，点按回到播放器。
+function BookGrid:_mini(width, height)
+    local label = text("♪  " .. self.mini_player, 14, { bold = true, width = width - scale(40) })
+    local body = HorizontalGroup:new{ align = "center", HorizontalSpan:new{ width = scale(20) }, label }
+    return VerticalGroup:new{
+        align = "center", strip(width, 1, DIVIDER),
+        self:_button("mini_player", body, width, height - 1, PAPER, { u = scale(4) }),
+    }
+end
+
+function BookGrid:setMiniPlayer(value)
+    if value == "" then value = nil end
+    if self.mini_player == value or self._closed then return false end
+    self.mini_player = value
+    self:updateItems(false)
+    return true
+end
+
 function BookGrid:_cancelCovers()
     local job = self.cover_job
     self.cover_job = nil
@@ -367,21 +385,23 @@ function BookGrid:updateItems(notify)
 
     local width, height = self.dimen.w, self.dimen.h
     local heights = { top = scale(27), title = scale(57), meta = scale(34), dock = scale(63), pages = scale(32),
+        mini = self.mini_player and scale(32) or 0,
         tabs = self._grid_opts.store_tabs and #self._grid_opts.store_tabs > 0 and scale(40) or 0 }
     self.top_gesture_height = heights.top + heights.title
     local gap = scale(6)
-    local grid_height = height - heights.top - heights.title - heights.meta - heights.dock - heights.pages - heights.tabs - gap - 2
+    local grid_height = height - heights.top - heights.title - heights.meta - heights.dock - heights.pages
+        - heights.tabs - heights.mini - gap - 2
     local first = (self.page - 1) * self.perpage + 1
     local last = math.min(#self.item_table, first + self.perpage - 1)
-    self[1] = FrameContainer:new{
-        bordersize = 0, padding = 0, background = WHITE,
-        VerticalGroup:new{
-            align = "center",
-            self:_header(width, heights), spacer(gap),
-            self:_grid(width, grid_height, first), self:_pages(width, heights.pages, first, last),
-            strip(width, 1, DIVIDER), self:_dock(width, heights.dock),
-        },
+    local body = VerticalGroup:new{
+        align = "center",
+        self:_header(width, heights), spacer(gap),
+        self:_grid(width, grid_height, first), self:_pages(width, heights.pages, first, last),
     }
+    if self.mini_player then body[#body + 1] = self:_mini(width, heights.mini) end
+    body[#body + 1] = strip(width, 1, DIVIDER)
+    body[#body + 1] = self:_dock(width, heights.dock)
+    self[1] = FrameContainer:new{ bordersize = 0, padding = 0, background = WHITE, body }
     UIManager:setDirty(self, "ui", self.dimen)
 
     if notify ~= false and last >= first and self._grid_opts.on_page_changed then
@@ -551,7 +571,7 @@ function BookGrid.show(opts)
     local grid = BookGrid:new{
         title = opts.title or "PotatoReader", _grid_opts = opts,
         mode = opts.mode, subtitle = opts.subtitle, meta = opts.meta, empty_text = opts.empty_text,
-        wifi_on = opts.wifi_on, store_tab = opts.store_tab,
+        wifi_on = opts.wifi_on, store_tab = opts.store_tab, mini_player = opts.mini_player,
     }
     UIManager:show(grid)
     return grid

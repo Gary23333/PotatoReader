@@ -53,6 +53,73 @@ function Player.summary(controller)
     return (s.media.state=="paused" and "已暂停" or "正在播放").." · "..track.name
 end
 
+-- 停止当前播放任务（不关界面）。返回是否真的停止了。
+function Player.stopPlayback(controller, session)
+    local s = Player.current(controller)
+    if not s or (session and s ~= session) then return false end
+    local library = require("unified.audiobooks")
+    if library.selection and library.selection.playlist == s.files then library.selection = nil end
+    if s.player.stopReadAlong then s.player:stopReadAlong() else s.media:stop() end
+    Player.cancelSleepTimer(controller)
+    return true
+end
+
+-- 睡眠定时：到点自动停止播放，睡前听书不会一直放到天亮。
+function Player.cancelSleepTimer(controller)
+    local timer = controller.sleep_timer
+    if timer then UIManager:unschedule(timer.fire) end
+    controller.sleep_timer = nil
+end
+
+function Player.sleepRemaining(controller)
+    local timer = controller.sleep_timer
+    if not timer then return nil end
+    return math.max(0, timer.deadline - os.time())
+end
+
+function Player.setSleepTimer(controller, minutes)
+    Player.cancelSleepTimer(controller)
+    if not minutes or minutes <= 0 then return false end
+    local timer = { deadline = os.time() + minutes * 60 }
+    timer.fire = function()
+        if controller.sleep_timer ~= timer then return end
+        controller.sleep_timer = nil
+        if Player.stopPlayback(controller) then
+            controller:_showInfo("睡眠定时已到，已停止播放")
+        end
+        if controller._audio_player then controller:_closeDialog("_audio_player") end
+        if controller.refreshMiniPlayer then controller:refreshMiniPlayer() end
+    end
+    controller.sleep_timer = timer
+    UIManager:scheduleIn(minutes * 60, timer.fire)
+    return true
+end
+
+local function sleepLabel(controller)
+    local left = Player.sleepRemaining(controller)
+    if not left then return "关" end
+    return string.format("剩 %d 分钟", math.max(1, math.ceil(left / 60)))
+end
+
+function Player.showSleepMenu(controller, after)
+    local function choose(minutes)
+        return function()
+            controller:_closeDialog("_sleep_timer")
+            Player.setSleepTimer(controller, minutes)
+            controller:_showInfo(minutes and string.format("将在 %d 分钟后停止播放", minutes) or "已关闭睡眠定时")
+            if after then after() end
+        end
+    end
+    local rows = {}
+    for _, minutes in ipairs({ 15, 30, 60 }) do
+        rows[#rows + 1] = { label = string.format("%d 分钟后停止", minutes), callback = choose(minutes) }
+    end
+    if controller.sleep_timer then
+        rows[#rows + 1] = { label = "关闭睡眠定时", hint = sleepLabel(controller), callback = choose(nil) }
+    end
+    return controller:_page("_sleep_timer", { title = "睡眠定时", subtitle = "到点自动停止播放", rows = rows })
+end
+
 local function playlist(controller, session, refresh)
     local media, files = session.media, session.files
     local function row(index)
@@ -105,11 +172,7 @@ function Player.show(controller, follow)
         else invoke("pause") end
     end
     local function stop()
-        if Player.current(controller) == s then
-            local library = require("unified.audiobooks")
-            if library.selection and library.selection.playlist == s.files then library.selection=nil end
-            if s.player.stopReadAlong then s.player:stopReadAlong() else media:stop() end
-        end
+        Player.stopPlayback(controller, s)
         controller:_closeDialog("_audio_player")
         if controller._audiobooks and controller._audiobooks.refreshAudio then controller._audiobooks:refreshAudio() end
     end
@@ -130,7 +193,7 @@ function Player.show(controller, follow)
         local speed,volume=read(media,"getSpeed",1),read(media,"getVolume",100)
         local text,cue=Player.transcript(track,current)
         local following=s.follow and text and text~=""
-        local key=table.concat({i,#s.files,media.state or "",duration,speed,volume,following and cue or -1},"/")
+        local key=table.concat({i,#s.files,media.state or "",duration,speed,volume,following and cue or -1,sleepLabel(controller)},"/")
         local bucket=math.floor(current/5)
         if stamp==key and not force then
             if view.updateElapsed and last_bucket~=bucket then view:updateElapsed(current,clock(current)) end
@@ -162,6 +225,8 @@ function Player.show(controller, follow)
                 {label=string.format("%d%%",volume)},
                 {label="音量 ＋",callback=volume<100 and function() invoke("setVolume",math.min(100,volume+5)) end or nil},
             }},
+            {label="睡眠定时",hint=sleepLabel(controller),subtitle="15 / 30 / 60 分钟后自动停止",
+                callback=function() Player.showSleepMenu(controller,function() render(true) end) end},
             {label="停止播放",subtitle="返回上层页面可保持播放",callback=stop},
         }
         local subtitle=paused and "已暂停" or "正在播放"
@@ -250,6 +315,7 @@ function Player.start(controller, player, path, files, title, position, folder, 
         if home and home.refreshAudio then home:refreshAudio() end
         controller:_closeDialog("_audio_player")
         Player.show(controller,follow)
+        if controller.refreshMiniPlayer then controller:refreshMiniPlayer() end
     end
     return true
 end

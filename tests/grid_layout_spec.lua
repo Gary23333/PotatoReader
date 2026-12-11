@@ -172,3 +172,26 @@ tall:onShelfTap(nil, { pos = { x = 540, y = 96 } })   -- 按钮上沿外 4 像�
 eq(sorted, 2)
 tall:onShelfTap(nil, { pos = { x = 540, y = 80 } })   -- 太远
 eq(sorted, 2)
+
+-- 常驻播放条：有声音在播放时出现在底栏上方，格子高度相应收缩。
+local mini_opened = 0
+local mini = BookGrid.show{ books = { short }, on_mini_player = function() mini_opened = mini_opened + 1 end }
+local function hasTarget(view, key)
+    for _, target in ipairs(view.targets) do if target.key == key then return target end end
+end
+check(not hasTarget(mini, "mini_player"))
+local full_cover_h = mini._grid_metrics.cover_h
+eq(mini:setMiniPlayer("正在播放 · 第一段"), true)
+local bar_target = hasTarget(mini, "mini_player")
+check(bar_target ~= nil, "播放条是可点按的")
+check(bar_target.slop ~= nil)
+check(mini._grid_metrics.cover_h < full_cover_h, "播放条占用的高度要从封面区扣除")
+mini:activate("mini_player")
+eq(mini_opened, 1)
+eq(mini:setMiniPlayer("正在播放 · 第一段"), false, "相同内容不重绘")
+eq(mini:setMiniPlayer(nil), true)
+check(not hasTarget(mini, "mini_player"))
+eq(mini._grid_metrics.cover_h, full_cover_h)
+eq(mini:setMiniPlayer(""), false)
+local started = BookGrid.show{ books = { short }, mini_player = "已暂停 · 第二段" }
+check(hasTarget(started, "mini_player"))

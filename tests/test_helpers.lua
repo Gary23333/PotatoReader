@@ -56,6 +56,7 @@ function install_common_stubs()
     function UIManager:show(widget) self.shown[#self.shown + 1] = widget; _G.last_shown = widget end
     function UIManager:close(widget) self.closed[#self.closed + 1] = widget; _G.last_closed = widget end
     function UIManager:scheduleIn(_, callback) callback() end
+    function UIManager:unschedule() end
     function UIManager:nextTick(callback) callback() end
     function UIManager:setDirty() end
     function UIManager:getTopmostVisibleWidget() return _G.test_ui end
