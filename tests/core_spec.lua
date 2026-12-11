@@ -180,3 +180,43 @@ for i = 1, 171 do sample[#sample + 1] = Models.book(fanqie, { id = i, read_times
 local limited, sorted = Library.recentBooks(sample, 6), Library.selectBooks(sample, { sort = "recent" })
 eq(#limited, 6)
 for i = 1, 6 do eq(limited[i], sorted[i]) end
+
+-- 书架筛选与置顶。
+do
+    local Library = require("unified.library")
+    local M = require("unified.models")
+    local src = { id = "s", name = "源" }
+    local function mk(id, fields) fields.id = id; return M.book(src, fields) end
+    local books = {
+        mk("a", { title = "在读", total_chapters = 10, read_chapters = 4, read_timestamp = 50, last_chapter_update_time = 40 }),
+        mk("b", { title = "未读", total_chapters = 10 }),
+        mk("c", { title = "读完", total_chapters = 10, read_chapters = 10, read_timestamp = 60, creation_status = 0 }),
+        mk("d", { title = "有更新", total_chapters = 10, read_chapters = 2, read_timestamp = 10, last_chapter_update_time = 99 }),
+        mk("e", { title = "已缓存", cache_count = 3 }),
+    }
+    local function titles(opts)
+        local out = {}
+        for _, book in ipairs(Library.selectBooks(books, opts)) do out[#out + 1] = book.title end
+        table.sort(out)
+        return table.concat(out, ",")
+    end
+    eq(titles{ state = "reading" }, "在读,有更新")
+    eq(titles{ state = "unread" }, "已缓存,未读")
+    eq(titles{ state = "finished" }, "读完")
+    eq(titles{ state = "updated" }, "有更新")
+    eq(titles{ state = "cached" }, "已缓存")
+    eq(titles{ state = "all" }, "在读,已缓存,有更新,未读,读完")
+    eq(titles{ state = "bogus" }, "在读,已缓存,有更新,未读,读完")
+    eq(titles{ state = "reading", filter = "更新" }, "有更新")
+    eq(Library.filterLabel("finished"), "已读完")
+    eq(Library.filterLabel("nope"), "全部")
+    -- 置顶：不论排序方式都排在最前，置顶之间仍按所选方式。
+    local pinned = { [books[3].uid] = true, [books[2].uid] = true }
+    local sorted = Library.selectBooks(books, { sort = "title", asc = true, pinned = pinned })
+    eq(sorted[1].uid, books[2].uid)
+    eq(sorted[2].uid, books[3].uid)
+    local by_recent = Library.selectBooks(books, { sort = "recent", pinned = pinned })
+    eq(by_recent[1].uid, books[3].uid)
+    eq(by_recent[2].uid, books[2].uid)
+    eq(by_recent[3].uid, books[1].uid)
+end

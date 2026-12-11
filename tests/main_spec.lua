@@ -247,8 +247,37 @@ ui:_closeDialog("_detail")
 view.opts.on_hold(current_book)
 local detail = ui._detail
 check(detail ~= nil)
-eq(detail.rows[#detail.rows].label,"生成有声书")
-eq(detail.rows[#detail.rows].hint,"MiMo")
+-- 听书入口合并为一个，进去再选本地有声书 / 生成有声书 / 有声书架。
+local listen_row
+for _, row in ipairs(detail.rows) do if row.label == "听书" then listen_row = row end end
+check(listen_row ~= nil)
+for _, row in ipairs(detail.rows) do check(row.label ~= "听这本书" and row.label ~= "生成有声书") end
+listen_row.callback()
+eq(ui._listen.rows[1].label, "本地有声书")
+eq(ui._listen.rows[2].label, "生成有声书")
+eq(ui._listen.rows[2].hint, "MiMo")
+eq(ui._listen.rows[3].label, "有声书架")
+ui:_closeDialog("_listen")
+-- 继续阅读带上已读章数。
+eq(detail.rows[1].label, "继续阅读")
+eq(detail.rows[1].hint, nil, "只有阅读时间、没有章数时不显示章号")
+contains(detail.hero.meta, " · ")
+local with_chapters = source:normalizeBook({ id = "ch", title = "章数书", total_chapters = 50, read_chapters = 7 })
+eq(ui:showBook(with_chapters).rows[1].hint, "第 7 章")
+ui:_closeDialog("_detail")
+ui:showBook(current_book)
+-- 简介全文放在单独一页；没有简介的书没有这一行。
+local intro_row
+for _, row in ipairs(detail.rows) do if row.label == "简介" then intro_row = row end end
+if current_book.description ~= "" then
+    check(intro_row ~= nil)
+    intro_row.callback()
+    eq(ui._intro.transcript, current_book.description)
+    ui._intro.rows[1].callback()
+    eq(ui._intro, nil)
+else
+    eq(intro_row, nil)
+end
 eq(detail.rows[3].hint, "2 章")
 detail.rows[3].callback()
 local cache_dialog = ui._cache
@@ -351,10 +380,40 @@ eq(ui:refreshMiniPlayer(), false)
 ui:open()
 view = ui.view
 ui:showSort()
-ui._sort_dialog.rows[3].callback() -- 书名
+eq(ui._sort_dialog.rows[1].label, "筛选")
+ui._sort_dialog.rows[4].callback() -- 书名
 eq(ui.sort_key, "title")
 eq(ui.sort_asc, true)
 eq(view.item_table[1].book.title, "乙书")
+-- 筛选：从「排序与筛选」进入，只留下符合条件的书；置顶的书永远在最前。
+ui:showSort()
+ui._sort_dialog.rows[1].callback()
+eq(ui._sort_dialog, nil)
+local filter_labels = {}
+for i, row in ipairs(ui._filter_dialog.rows) do filter_labels[i] = row.label end
+eq(table.concat(filter_labels, "|"), "全部|在读|未读|已读完|有更新|已缓存")
+ui._filter_dialog.rows[3].callback() -- 未读
+eq(ui.state_filter, "unread")
+eq(ui._filter_dialog, nil)
+eq(view.opts == nil or true, true)
+contains(ui:_viewState(2).meta, "筛选 · 未读")
+eq(ui:_viewState(2).empty_text, "没有「未读」的书")
+ui.state_filter = "all"
+ui:_render(true)
+local first_uid = view.item_table[1].book.uid
+local last_uid = view.item_table[#view.item_table].book.uid
+check(first_uid ~= last_uid)
+eq(ui:isPinned(view.item_table[#view.item_table].book), false)
+eq(ui:togglePin(view.item_table[#view.item_table].book), true)
+eq(last_shown.text, "已置顶")
+eq(settings.potatoreader_pinned_books[1], last_uid)
+eq(view.item_table[1].book.uid, last_uid, "置顶后排到最前")
+eq(view.item_table[1].book.pinned, true)
+eq(ui:togglePin(view.item_table[1].book), false)
+eq(last_shown.text, "已取消置顶")
+eq(#settings.potatoreader_pinned_books, 0)
+eq(view.item_table[1].book.uid, first_uid)
+
 ui:showSearch()
 ui._search_dialog.input = "乙书"
 ui._search_dialog.buttons[1][2].callback()
@@ -410,7 +469,7 @@ eq(second_store.view.item_table[1].uid, "weread:snapshot")
 second_store.view.opts.on_select(second_store.view.item_table[1].book)
 eq(ui._detail.hero.title, "导入图书")
 eq(#ui._detail.rows, 3)
-eq(ui._detail.rows[3].label, "听这本书")
+eq(ui._detail.rows[3].label, "听书")
 eq(ui._detail.rows[1].label, "手机扫码打开")
 ui._detail.rows[1].callback()
 eq(second.opened_link, "snapshot")
@@ -420,7 +479,7 @@ eq(ui._chapters.rows[1].callback, nil)
 ui:_closeDialog("_chapters")
 ui:_closeDialog("_detail")
 local metadata_only = Models.book(second, { id = "metadata", title = "仅有元数据" })
-eq(ui:showBook(metadata_only).rows[1].label, "听这本书")
+eq(ui:showBook(metadata_only).rows[1].label, "听书")
 ui:_closeDialog("_detail")
 second_store.view.opts.on_sources()
 check(last_shown.rows[2].active)

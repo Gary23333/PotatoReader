@@ -142,16 +142,22 @@ local function makeCover(entry, metrics)
         background = entry.cover_path and WHITE or PAPER,
         CenterContainer:new{ dimen = Geom:new{ w = metrics.cover_w, h = metrics.cover_h }, cover },
     }
-    if not entry.badge then return frame end
-    -- 右上角的状态角标（例如「更新」）：白底黑框，不依赖反色文字。
-    local pill = FrameContainer:new{
-        bordersize = 1, color = BLACK, padding = scale(2), margin = 0, background = WHITE,
-        text(entry.badge, 12, { bold = true }),
+    if not entry.badge and not entry.pin then return frame end
+    -- 角标：白底黑框，不依赖反色文字。右上是状态（例如「更新」），左上是「顶」（已置顶）。
+    local function pill(label, align)
+        local widget = FrameContainer:new{
+            bordersize = 1, color = BLACK, padding = scale(2), margin = 0, background = WHITE,
+            text(label, 12, { bold = true }),
+        }
+        widget.overlap_align = align
+        return widget
+    end
+    local group = OverlapGroup:new{
+        dimen = Geom:new{ w = metrics.cover_w + 2, h = metrics.cover_h + 2 }, frame,
     }
-    pill.overlap_align = "right"
-    return OverlapGroup:new{
-        dimen = Geom:new{ w = metrics.cover_w + 2, h = metrics.cover_h + 2 }, frame, pill,
-    }
+    if entry.badge then group[#group + 1] = pill(entry.badge, "right") end
+    if entry.pin then group[#group + 1] = pill("顶", nil) end
+    return group
 end
 
 function BookGrid.buildEntries(books, opts)
@@ -163,15 +169,16 @@ function BookGrid.buildEntries(books, opts)
             meta = meta .. " · 缓存 " .. tostring(current.cache_count) .. " 章"
         end
         -- 角标和进度条只属于书架里的书；书城里的书没有阅读进度。
-        local badge, fraction
+        local badge, fraction, pin
         if not opts.book_meta then
+            pin = current.pinned == true or nil
             if Models.statusText(current) == "更新" then badge = "更新" end
             fraction = Models.progressFraction(current)
         end
         entries[#entries + 1] = {
             uid = current.uid, title = current.title, cover_path = current.cover_path,
             source_name = current.source_name or "", meta = meta, book = current,
-            badge = badge, fraction = fraction,
+            badge = badge, fraction = fraction, pin = pin,
             on_tap = function() if opts.on_select then opts.on_select(current) end end,
             on_hold = function() if opts.on_hold then opts.on_hold(current) end end,
         }

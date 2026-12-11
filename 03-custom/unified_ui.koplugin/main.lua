@@ -42,6 +42,7 @@ function UnifiedUI:_setup()
     self.sort_key = "recent"
     self.sort_asc = false
     self.filter_text = ""
+    self.state_filter = "all"
     self.mode = "shelf"
     local ok, source_or_err = pcall(function()
         local source = FanqieSource.new(function() return self:_findFanqie() end)
@@ -130,7 +131,7 @@ end
 
 function UnifiedUI:close()
     self:closePlainTTS()
-    for _, field in ipairs({ "_welcome", "_listen", "_reader_settings", "_download_jobs", "_cache", "_chapters", "_detail",
+    for _, field in ipairs({ "_welcome", "_listen", "_filter_dialog", "_intro", "_reader_settings", "_download_jobs", "_cache", "_chapters", "_detail",
             "_bluetooth", "_audio_queue", "_sleep_timer", "_audio_player", "_audio_browser", "_audio_resume",
             "_edition", "_generated_chapters", "_generated", "_generate_book",
             "_audiobook_settings", "_audiobook_chapters", "_audiobooks" }) do
@@ -198,11 +199,46 @@ end
 
 function UnifiedUI:_selectedBooks(books)
     if self.mode == "recent" then return Library.recentBooks(books, 6) end
+    local pinned = self:_pinnedSet()
+    for _, book in ipairs(books) do book.pinned = pinned[book.uid] == true or nil end
     return Library.selectBooks(books, {
         sort = self.sort_key,
         asc = self.sort_asc,
         filter = self.filter_text,
+        state = self.state_filter,
+        pinned = pinned,
     })
+end
+
+local PINNED_KEY = "potatoreader_pinned_books"
+
+function UnifiedUI:_pinnedSet()
+    local saved = G_reader_settings:readSetting(PINNED_KEY)
+    local set = {}
+    if type(saved) == "table" then
+        for _, uid in ipairs(saved) do set[uid] = true end
+    end
+    return set
+end
+
+function UnifiedUI:isPinned(book)
+    return self:_pinnedSet()[book.uid] == true
+end
+
+--- 置顶 / 取消置顶；置顶的书无论怎么排序都排在书架最前面。
+function UnifiedUI:togglePin(book)
+    local set = self:_pinnedSet()
+    local now_pinned = not set[book.uid]
+    set[book.uid] = now_pinned or nil
+    local list = {}
+    for uid in pairs(set) do list[#list + 1] = uid end
+    table.sort(list)
+    G_reader_settings:saveSetting(PINNED_KEY, list)
+    G_reader_settings:flush()
+    book.pinned = now_pinned or nil
+    self:_showInfo(now_pinned and "已置顶" or "已取消置顶")
+    if self.view and self.mode == "shelf" then self:_render(true) end
+    return now_pinned
 end
 
 function UnifiedUI:_viewState(total, loading)
@@ -219,6 +255,9 @@ function UnifiedUI:_viewState(total, loading)
     elseif self.filter_text ~= "" then
         state.meta = "搜索 · " .. self.filter_text
         state.empty_text = "没有找到匹配的书籍"
+    elseif self.state_filter ~= "all" then
+        state.meta = "筛选 · " .. Library.filterLabel(self.state_filter)
+        state.empty_text = "没有「" .. Library.filterLabel(self.state_filter) .. "」的书"
     else
         for _, sort in ipairs(SORTS) do
             if sort.key == self.sort_key then
@@ -500,7 +539,29 @@ function UnifiedUI:showSort()
             end,
         }
     end
-    return self:_page("_sort_dialog", { title = "书架排序", rows = rows })
+    table.insert(rows, 1, {
+        label = "筛选", hint = Library.filterLabel(self.state_filter), subtitle = "在读 / 未读 / 已读完 / 有更新 / 已缓存",
+        callback = function() self:_closeDialog("_sort_dialog"); self:showFilter() end,
+    })
+    return self:_page("_sort_dialog", { title = "排序与筛选", rows = rows })
+end
+
+function UnifiedUI:showFilter()
+    local rows = {}
+    for _, filter in ipairs(Library.FILTERS) do
+        local key = filter.key
+        rows[#rows + 1] = {
+            label = filter.label, active = self.state_filter == key,
+            callback = function()
+                self:_closeDialog("_filter_dialog")
+                self.state_filter = key
+                self.filter_text = ""
+                self.mode = "shelf"
+                self:_render(true)
+            end,
+        }
+    end
+    return self:_page("_filter_dialog", { title = "书架筛选", subtitle = "当前：" .. Library.filterLabel(self.state_filter), rows = rows })
 end
 
 function UnifiedUI:showSearch()
@@ -622,7 +683,8 @@ function UnifiedUI:showBook(book, in_store)
     local rows = {}
     if type(source.openBook) == "function" then
         rows[#rows + 1] = {
-            label = (book.read_chapters > 0 or book.progress > 0) and "继续阅读" or "开始阅读",
+            label = Models.hasReadingHistory(book) and "继续阅读" or "开始阅读",
+            hint = book.read_chapters > 0 and string.format("第 %d 章", book.read_chapters) or nil,
             primary = true,
             callback = function()
                 local ok, err = source:openBook(book)
@@ -652,20 +714,26 @@ function UnifiedUI:showBook(book, in_store)
             end)
         end }
     end
-    rows[#rows+1] = {label="听这本书", subtitle="关联本地有声书或管理播放", callback=function()
-        self:showAudiobooks(book)
-    end}
-    if source.audioCatalog and source.audioText then
-        rows[#rows+1]={label="生成有声书",hint="MiMo",subtitle="选章生成并保存到有声书架",callback=function()
-            require("unified.ui.generated_shelf").generate(self,book)
-        end}
+    -- 听书入口合并成一个：本地有声书、MiMo 生成都在里面选。
+    rows[#rows + 1] = { label = "听书", subtitle = "本地有声书、生成有声书、播放管理", callback = function()
+        self:showBookListen(book, source)
+    end }
+    if book.description ~= "" then
+        rows[#rows + 1] = { label = "简介", hint = "全文", callback = function() self:showIntro(book) end }
+    end
+    if not in_store then
+        rows[#rows + 1] = { label = self:isPinned(book) and "取消置顶" or "置顶到书架最前",
+            callback = function()
+                self:_closeDialog("_detail")
+                self:togglePin(book)
+            end }
     end
     return self:_page("_detail", {
         title = "书籍详情", subtitle = book.source_name, rows = rows,
         hero = {
             title = book.title, source_name = book.source_name, author = book.author,
             cover_path = book.cover_path, description = book.description,
-            meta = Models.progressText(book),
+            meta = Models.progressText(book) .. " · " .. Models.statusText(book),
         },
     })
 end
@@ -709,6 +777,32 @@ function UnifiedUI:showChapters(book)
             if current then page:update(nil, math.ceil(current / page.per_page)) end
         end, source)
     return page
+end
+
+--- 详情页的「听书」：本地有声书与 MiMo 生成合并成一个入口。
+function UnifiedUI:showBookListen(book, source)
+    local function after_close(action)
+        return function() self:_closeDialog("_listen"); action() end
+    end
+    local rows = {
+        { label = "本地有声书", subtitle = "关联本地音频、预加载和播放管理",
+            callback = after_close(function() self:showAudiobooks(book) end) },
+    }
+    if source and source.audioCatalog and source.audioText then
+        rows[#rows + 1] = { label = "生成有声书", hint = "MiMo", subtitle = "选章生成并保存到有声书架",
+            callback = after_close(function() require("unified.ui.generated_shelf").generate(self, book) end) }
+        rows[#rows + 1] = { label = "有声书架", subtitle = "已生成的章节与朗读片段",
+            callback = after_close(function() self:showGeneratedAudio(book) end) }
+    end
+    return self:_page("_listen", { title = "听书", subtitle = book.title, rows = rows })
+end
+
+--- 简介全文：详情页空间有限，完整内容放在单独一页。
+function UnifiedUI:showIntro(book)
+    return self:_page("_intro", {
+        title = "简介", subtitle = book.title, transcript = book.description,
+        rows = {{ label = "返回", callback = function() self:_closeDialog("_intro") end }},
+    })
 end
 
 --- 阅读时直接翻到上一章（delta = -1）或下一章（delta = 1）。

@@ -195,3 +195,22 @@ eq(mini._grid_metrics.cover_h, full_cover_h)
 eq(mini:setMiniPlayer(""), false)
 local started = BookGrid.show{ books = { short }, mini_player = "已暂停 · 第二段" }
 check(hasTarget(started, "mini_player"))
+
+-- 置顶的书封面左上角有「顶」，与右上角的「更新」可以同时出现。
+local pinned_book = book(40, { title = "置顶书", last_chapter_update_time = 9, read_timestamp = 1 })
+pinned_book.pinned = true
+local plain_book = book(41, { title = "普通书" })
+local pin_entries = BookGrid.buildEntries({ pinned_book, plain_book }, {})
+eq(pin_entries[1].pin, true)
+eq(pin_entries[2].pin, nil)
+local pin_grid = BookGrid.show{ books = { pinned_book, plain_book } }
+local pin_cover = pin_grid.visible["fanqie:40"].cover_slot[1]
+eq(pin_cover[2].text, nil)
+local labels = {}
+for i = 2, #pin_cover do labels[#labels + 1] = pin_cover[i][1].text end
+eq(table.concat(labels, "|"), "更新|顶")
+eq(pin_cover[2].overlap_align, "right")
+eq(pin_cover[3].overlap_align, nil)
+eq(pin_grid.visible["fanqie:41"].cover_slot[1][2], nil)
+-- 书城里的书不显示置顶。
+eq(BookGrid.buildEntries({ pinned_book }, { book_meta = function() return "" end })[1].pin, nil)

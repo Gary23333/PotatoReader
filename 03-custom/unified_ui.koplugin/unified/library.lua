@@ -160,6 +160,36 @@ local function sort_value(book, key)
     return 0
 end
 
+-- 书架筛选。key 与界面上的「筛选」一一对应；未知的 key 视为不筛选。
+Library.FILTERS = {
+    { key = "all", label = "全部" },
+    { key = "reading", label = "在读" },
+    { key = "unread", label = "未读" },
+    { key = "finished", label = "已读完" },
+    { key = "updated", label = "有更新" },
+    { key = "cached", label = "已缓存" },
+}
+
+local function is_finished(book)
+    local fraction = Models.progressFraction(book)
+    return fraction ~= nil and fraction >= 1
+end
+
+local FILTER_TEST = {
+    reading = function(book) return Models.hasReadingHistory(book) and not is_finished(book) end,
+    unread = function(book) return not Models.hasReadingHistory(book) end,
+    finished = is_finished,
+    updated = function(book) return Models.statusText(book) == "更新" end,
+    cached = function(book) return (tonumber(book.cache_count) or 0) > 0 end,
+}
+
+function Library.filterLabel(key)
+    for _, filter in ipairs(Library.FILTERS) do
+        if filter.key == key then return filter.label end
+    end
+    return "全部"
+end
+
 -- Keep only the visible recent books, using the same tie-break as selectBooks.
 function Library.recentBooks(books, limit)
     local recent = {}
@@ -197,14 +227,20 @@ function Library.selectBooks(books, opts)
                 end
             end
         end
+        local test = FILTER_TEST[opts.state]
+        if matched and test and not test(book) then matched = false end
         if matched then out[#out + 1] = book end
     end
+    local pinned = opts.pinned or {}
 
     local key = opts.sort or "recent"
     if not SORT_DEFAULT_ASC[key] and key ~= "recent" and key ~= "progress" then key = "recent" end
     local asc = opts.asc
     if asc == nil then asc = SORT_DEFAULT_ASC[key] == true end
     table.sort(out, function(a, b)
+        -- 置顶的书永远排在最前，各自内部仍按所选方式排序。
+        local ap, bp = pinned[a.uid] == true, pinned[b.uid] == true
+        if ap ~= bp then return ap end
         if key == "title" or key == "source" then
             local av = tostring(key == "title" and a.title or a.source_name or "")
             local bv = tostring(key == "title" and b.title or b.source_name or "")
