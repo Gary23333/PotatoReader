@@ -167,6 +167,7 @@ end
 
 function FanqieSource:audioCatalog(book)
     local plugin = self:getPlugin()
+    if not plugin or not plugin.settings then error("fanqie_unavailable", 0) end
     local content = require("fanqie.content")
     local catalog = content.load_catalog_cache(plugin.settings,book.book_id)
     if not catalog or #catalog==0 then catalog=plugin:get_chapters(book.book_id) end
@@ -183,6 +184,7 @@ end
 
 function FanqieSource:audioText(book, entry)
     local plugin=self:getPlugin()
+    if not plugin or not plugin.settings then error("fanqie_unavailable", 0) end
     local content=require("fanqie.content")
     local speech=require("unified.mimo_tts")
     local cached=content.load_cache_index(plugin.settings,book.book_id) or {}

@@ -84,6 +84,9 @@ def main() -> int:
         subprocess.run(["sh", "-n", str(path)], check=True)
     print(f"Syntax: {len(lua_files)} production Lua files and {len(list(TESTS.glob('*.lua')))} test Lua files passed")
 
+    import deploy_check
+    print(f"PASS deploy_unified.sh: {deploy_check.run()} checks")
+
     total = 0
     for spec in sorted(TESTS.glob("*_spec.lua")):
         lua = runtime()

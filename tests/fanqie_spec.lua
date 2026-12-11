@@ -74,6 +74,13 @@ eq(chapters[1].cached,true)
 eq(chapters[2].cached,false)
 eq(source:audioText(book,chapters[1]),"本地内容\n")
 eq(source:audioText(book,chapters[2]),"远程内容\n")
+-- 西红柿插件缺失时给出明确错误，而不是对 nil 取字段。
+local missing_ok, missing_err = pcall(unavailable.audioCatalog, unavailable, book)
+eq(missing_ok, false)
+eq(missing_err, "fanqie_unavailable")
+missing_ok, missing_err = pcall(unavailable.audioText, unavailable, book, chapters[1])
+eq(missing_ok, false)
+eq(missing_err, "fanqie_unavailable")
 
 local existing_cover = nil
 local cover_target = TEST_ROOT .. "/.cover_test.jpg"
