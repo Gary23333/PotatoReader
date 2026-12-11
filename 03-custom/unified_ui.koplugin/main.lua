@@ -11,6 +11,7 @@ local Registry = require("unified.registry")
 local Library = require("unified.library")
 local CacheService = require("unified.cache_service")
 local Models = require("unified.models")
+local Errors = require("unified.errors")
 local FanqieSource = require("unified.sources.fanqie")
 local WeReadSource = require("unified.sources.weread")
 
@@ -420,7 +421,7 @@ function UnifiedUI:refresh(force_refresh)
         if (#books == 0 or force_refresh) and not status.loading then
             if next(status.errors) then
                 local _, message = next(status.errors)
-                self:_showInfo("书架刷新失败：" .. tostring(message))
+                self:_showInfo("书架刷新失败：" .. Errors.text(message))
             elseif #self.registry:list(true) == 0 then
                 self:_showInfo("未找到可用的内容源，请在书架操作中配置内容源")
             end
@@ -595,7 +596,7 @@ function UnifiedUI:showBook(book, in_store)
             primary = true,
             callback = function()
                 local ok, err = source:openBook(book)
-                if not ok then self:_showInfo("无法打开书籍：" .. tostring(err)) end
+                if not ok then self:_showInfo("无法打开书籍：" .. Errors.text(err)) end
             end,
         }
     elseif type(source.readingLink) == "function" and type(source.showReadingLink) == "function"
@@ -650,7 +651,7 @@ function UnifiedUI:showChapters(book)
         function(ok, result, err)
             if page.closed then return end
             if not ok or type(result) ~= "table" then
-                page.empty_text = tostring(err or result or "未获取到章节")
+                page.empty_text = Errors.text(err or result, "未获取到章节")
                 page:update()
                 return
             end
@@ -667,7 +668,7 @@ function UnifiedUI:showChapters(book)
                     item.callback = function()
                         local opened, message = source:openChapter(book, result.chapters, entry.index)
                         if opened then self:_closeDialog("_chapters"); self:_closeDialog("_detail")
-                        else self:_showInfo("无法打开章节：" .. tostring(message)) end
+                        else self:_showInfo("无法打开章节：" .. Errors.text(message)) end
                     end
                 end
                 rows[#rows + 1] = item
@@ -694,7 +695,7 @@ function UnifiedUI:showCacheOptions(book)
                 if not request then self:_showInfo(err); return end
                 self:_closeDialog("_cache")
                 local ok, execute_err = self.cache_service:execute(request)
-                if not ok then self:_showInfo("缓存启动失败：" .. tostring(execute_err)) end
+                if not ok then self:_showInfo("缓存启动失败：" .. Errors.text(execute_err)) end
             end,
         }
     end

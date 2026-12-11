@@ -2,6 +2,7 @@ local InputDialog = require("ui/widget/inputdialog")
 local UIManager = require("ui/uimanager")
 local BookGrid = require("unified.ui.book_grid")
 local Page = require("unified.ui.page")
+local Errors = require("unified.errors")
 
 local Store = {}
 Store.__index = Store
@@ -43,7 +44,7 @@ function Store:load(append)
         if self.closed or serial ~= self.serial then return end
         self.loading = false
         if not ok or type(result) ~= "table" then
-            self.error = tostring(err or result or "暂时无法加载")
+            self.error = Errors.text(err or result, "暂时无法加载")
             self.view:setBooks(self.books, self:state())
             return
         end
@@ -112,7 +113,7 @@ function Store:categories(audience)
                 end
                 page.empty_text = "暂无分类"
             else
-                page.empty_text = tostring(err or categories or "无法获取分类")
+                page.empty_text = Errors.text(err or categories, "无法获取分类")
                 rows[1] = { label = "重试", callback = function() page:onClose(); self:categories(audience) end }
             end
             page:update(rows, 1)

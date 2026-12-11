@@ -234,6 +234,15 @@ ui:showBook(current_book)
 ui._detail.rows[1].callback()
 eq(source.opened, current_book.raw)
 eq(ui.view, view)
+-- 打开失败时显示中文原因，不暴露内部错误码。
+local open_book = source.openBook
+function source:openBook() return nil, "fanqie_unavailable" end
+ui._detail.rows[1].callback()
+eq(last_shown.text, "无法打开书籍：西红柿内容插件未安装或未启用")
+function source:openBook() return nil, "x.lua:12: attempt to index a nil value" end
+ui._detail.rows[1].callback()
+eq(last_shown.text, "无法打开书籍：操作失败，请稍后重试")
+source.openBook = open_book
 ui:onSetupShowReader()
 eq(ui.view, nil)
 ui:open()
