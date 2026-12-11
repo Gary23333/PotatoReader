@@ -87,16 +87,31 @@ eq(swipe.handler{ direction = "north", distance = 12 }, false)
 eq(swipe.handler{ direction = "north", distance = 160 }, true)
 eq(chrome.bars_visible, true)
 eq(#chrome.actions, 5)
-function controller:showAudiobooks(book) self.audio_book = book end
-chrome.actions[3].callback()
-eq(controller.audio_book,chrome.session.book)
-function controller:showPlainTTS(_,options) self.plain_tts = true; self.options=options end
-chrome.actions[4].callback()
-eq(controller.options,nil)
-chrome.actions[5].callback()
-check(controller.options.follow)
-check(controller.plain_tts)
+-- 底栏：目录 / 上一章 / 下一章 / 排版 / 听。
+function controller:openAdjacentChapter(book, chapter, delta)
+    self.step = { book = book, chapter = chapter, delta = delta }
+end
+function controller:showListenMenu(book) self.listen_book = book end
+chrome:setBarsVisible(true)
+chrome.actions[2].callback()
+eq(controller.step.delta, -1)
+eq(controller.step.chapter, 3)
+eq(controller.step.book, chrome.session.book)
 eq(chrome.bars_visible, false)
+chrome:setBarsVisible(true)
+chrome.actions[3].callback()
+eq(controller.step.delta, 1)
+chrome:setBarsVisible(true)
+chrome.actions[5].callback()
+eq(controller.listen_book, chrome.session.book)
+eq(chrome.bars_visible, false)
+-- 章节进度显示全书位置；总章数未知时只显示当前章。
+eq(chrome:_chapterText(), "第 3 章")
+chrome.session.book.total_chapters = 513
+eq(chrome:_chapterText(), "第3/513章")
+chrome.session.book.total_chapters = 2
+eq(chrome:_chapterText(), "第 3 章")
+chrome.session.book.total_chapters = nil
 chrome:setBarsVisible(true)
 eq(swipe.handler{ direction = "north", distance = 160 }, true)
 eq(chrome.bars_visible, false)
@@ -124,3 +139,18 @@ eq(shelf_opened, 1)
 chrome:detach()
 eq(owner.view.view_modules.unified_reader, nil)
 check(chrome.header.freed)
+
+-- 第一次进入正文时提示一次手势。
+local saved_settings, stored = G_reader_settings, {}
+G_reader_settings = {
+    readSetting = function(_, key) return stored[key] end,
+    saveSetting = function(_, key, value) stored[key] = value end,
+    flush = function() end,
+}
+local infos = {}
+local hint_controller = { _showInfo = function(_, text) infos[#infos + 1] = text end }
+eq(Reader.showFirstRunHint(hint_controller), true)
+contains(infos[1], "上滑显示阅读栏")
+eq(Reader.showFirstRunHint(hint_controller), false)
+eq(#infos, 1)
+G_reader_settings = saved_settings

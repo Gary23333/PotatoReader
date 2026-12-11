@@ -130,7 +130,7 @@ end
 
 function UnifiedUI:close()
     self:closePlainTTS()
-    for _, field in ipairs({ "_welcome", "_reader_settings", "_download_jobs", "_cache", "_chapters", "_detail",
+    for _, field in ipairs({ "_welcome", "_listen", "_reader_settings", "_download_jobs", "_cache", "_chapters", "_detail",
             "_bluetooth", "_audio_queue", "_audio_player", "_audio_browser", "_audio_resume",
             "_edition", "_generated_chapters", "_generated", "_generate_book",
             "_audiobook_settings", "_audiobook_chapters", "_audiobooks" }) do
@@ -698,6 +698,64 @@ function UnifiedUI:showChapters(book)
             if current then page:update(nil, math.ceil(current / page.per_page)) end
         end, source)
     return page
+end
+
+--- 阅读时直接翻到上一章（delta = -1）或下一章（delta = 1）。
+--- current 是当前章在目录中的序号；读不到时退回目录，让用户自己选。
+function UnifiedUI:openAdjacentChapter(book, current, delta)
+    local source = self:_sourceFor(book)
+    if not source or not source.fetchChapters or not source.openChapter then
+        self:_showInfo("目录暂不可用")
+        return false
+    end
+    if type(current) ~= "number" or current < 1 then return self:showChapters(book) end
+    local step = delta < 0 and -1 or 1
+    self:runSource("unified_chapter_step", function() return source:fetchChapters(book) end,
+        function(ok, result, err)
+            if not ok or type(result) ~= "table" then
+                self:_showInfo("目录获取失败：" .. Errors.text(err or result, "请稍后重试"))
+                return
+            end
+            local entry
+            for _, candidate in ipairs(result.entries) do
+                if candidate.index == current + step then entry = candidate; break end
+            end
+            if not entry then
+                self:_showInfo(step < 0 and "已经是第一章" or "已经是最后一章")
+                return
+            end
+            local opened, message = source:openChapter(book, result.chapters, entry.index)
+            if not opened then self:_showInfo("无法打开章节：" .. Errors.text(message)) end
+        end, source)
+    return true
+end
+
+--- 阅读栏的「听」：有声书、纯朗读、边看边听和有声书架集中在一处。
+function UnifiedUI:showListenMenu(book)
+    local Player = require("unified.ui.now_playing")
+    local function after_close(action)
+        return function()
+            self:_closeDialog("_listen")
+            action()
+        end
+    end
+    local rows = {}
+    local playing = Player.summary(self)
+    if playing then
+        rows[#rows + 1] = { label = playing, icon = "headphones", subtitle = "点按打开播放器",
+            primary = true, active = true, callback = after_close(function() Player.show(self) end) }
+    end
+    rows[#rows + 1] = { label = "朗读本页或本章", subtitle = "MiMo 纯朗读，原文直读",
+        callback = after_close(function() self:showPlainTTS() end) }
+    rows[#rows + 1] = { label = "边看边听", subtitle = "朗读时同步显示原文",
+        callback = after_close(function() self:showPlainTTS(nil, { follow = true }) end) }
+    rows[#rows + 1] = { label = "有声书", subtitle = "本地音频与预加载",
+        callback = after_close(function() self:showAudiobooks(book) end) }
+    if self.showGeneratedAudio then
+        rows[#rows + 1] = { label = "有声书架", subtitle = "已生成的章节与朗读片段",
+            callback = after_close(function() self:showGeneratedAudio(book) end) }
+    end
+    return self:_page("_listen", { title = "听", subtitle = book and book.title or "PotatoReader", rows = rows })
 end
 
 function UnifiedUI:showCacheOptions(book)

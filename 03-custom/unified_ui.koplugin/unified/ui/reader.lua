@@ -50,9 +50,14 @@ function Reader:_progress()
     return math.max(0, math.min(1, page / total))
 end
 
+-- 「第 336/513 章」：在全书里读到哪。总章数未知时只显示当前章。
 function Reader:_chapterText()
     local chapter = self.session.chapter
-    return chapter > 0 and string.format("第 %d 章", chapter) or "本章"
+    if chapter <= 0 then return "本章" end
+    local book = self.session.book
+    local total = book and tonumber(book.total_chapters) or 0
+    if total >= chapter then return string.format("第%d/%d章", chapter, total) end
+    return string.format("第 %d 章", chapter)
 end
 
 function Reader:_build()
@@ -95,18 +100,19 @@ function Reader:_build()
             self:setBarsVisible(false)
             self.controller:showChapters(self.session.book)
         end },
+        { "‹ 上一章", function()
+            self:setBarsVisible(false)
+            self.controller:openAdjacentChapter(self.session.book, self.session.chapter, -1)
+        end },
+        { "下一章 ›", function()
+            self:setBarsVisible(false)
+            self.controller:openAdjacentChapter(self.session.book, self.session.chapter, 1)
+        end },
         { "排版", function() self.controller:showReaderSettings(self) end },
-        { "有声书", function()
+        -- 有声书、纯朗读、边看边听、有声书架合并成一个入口，点开再选。
+        { "听", function()
             self:setBarsVisible(false)
-            self.controller:showAudiobooks(self.session.book)
-        end },
-        { "纯朗读", function()
-            self:setBarsVisible(false)
-            self.controller:showPlainTTS()
-        end },
-        { "边看边听", function()
-            self:setBarsVisible(false)
-            self.controller:showPlainTTS(nil,{follow=true})
+            self.controller:showListenMenu(self.session.book)
         end },
     }
     for i, option in ipairs(items) do
@@ -321,8 +327,21 @@ function Reader.attach(ui, controller, session)
     ui:registerPostReaderReadyCallback(function()
         chrome:resize()
         ui.view:registerViewModule("unified_reader", chrome)
+        Reader.showFirstRunHint(controller)
     end)
     return chrome
+end
+
+-- 沉浸模式默认隐藏所有栏，上滑和下滑手势无法自己被发现，第一次进入正文时提示一次。
+local HINT_KEY = "potatoreader_reader_hint_shown"
+function Reader.showFirstRunHint(controller)
+    if G_reader_settings:readSetting(HINT_KEY) then return false end
+    G_reader_settings:saveSetting(HINT_KEY, true)
+    G_reader_settings:flush()
+    if controller and controller._showInfo then
+        controller:_showInfo("上滑显示阅读栏，下滑打开控制中心", 5)
+    end
+    return true
 end
 
 return Reader

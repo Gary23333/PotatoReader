@@ -285,6 +285,52 @@ eq(source.chapter_book, current_book.raw)
 ui._chapters.rows[1].callback()
 eq(source.opened_chapter, "one")
 
+-- 阅读栏的上一章 / 下一章。
+local original_fetch = source.fetchChapters
+function source:fetchChapters(book)
+    local raws, entries = {}, {}
+    for i, id in ipairs({ "c1", "c2", "c3" }) do
+        raws[i] = { itemId = id, title = "章" .. i }
+        entries[i] = Models.chapter(self, raws[i], i)
+    end
+    return { entries = entries, chapters = raws }
+end
+source.opened_chapter = nil
+eq(ui:openAdjacentChapter(current_book, 2, 1), true)
+eq(source.opened_chapter, "c3")
+ui:openAdjacentChapter(current_book, 2, -1)
+eq(source.opened_chapter, "c1")
+source.opened_chapter = nil
+ui:openAdjacentChapter(current_book, 3, 1)
+eq(source.opened_chapter, nil)
+eq(last_shown.text, "已经是最后一章")
+ui:openAdjacentChapter(current_book, 1, -1)
+eq(last_shown.text, "已经是第一章")
+-- 不知道当前章时退回目录。
+ui:openAdjacentChapter(current_book, 0, 1)
+check(ui._chapters ~= nil)
+ui:_closeDialog("_chapters")
+source.fetchChapters = original_fetch
+
+-- 阅读栏的「听」菜单集中了所有听书入口。
+local listened = {}
+ui.showPlainTTS = function(_, selection, options) listened[#listened + 1] = options and options.follow and "follow" or "plain" end
+ui.showAudiobooks = function() listened[#listened + 1] = "audiobooks" end
+ui.showGeneratedAudio = function() listened[#listened + 1] = "generated" end
+ui:showListenMenu(current_book)
+local labels = {}
+for i, row in ipairs(ui._listen.rows) do labels[i] = row.label end
+eq(table.concat(labels, "|"), "朗读本页或本章|边看边听|有声书|有声书架")
+for _, row in ipairs(ui._listen.rows) do
+    ui:showListenMenu(current_book)
+    for _, again in ipairs(ui._listen.rows) do
+        if again.label == row.label then again.callback() end
+    end
+    eq(ui._listen, nil, "选择后菜单关闭")
+end
+eq(table.concat(listened, "|"), "plain|follow|audiobooks|generated")
+ui.showPlainTTS, ui.showAudiobooks, ui.showGeneratedAudio = nil, nil, nil
+
 -- 排序与搜索。
 ui:open()
 view = ui.view
